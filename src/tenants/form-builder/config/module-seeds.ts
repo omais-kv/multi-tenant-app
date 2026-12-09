@@ -79,25 +79,68 @@ function activeFieldId(moduleSlug: string): string {
   return `fld_is_active_${moduleSlug}`;
 }
 
-/** Active toggle: boolean, defaults to true, mapped to the entity's `is_active` column. */
+/**
+ * Active field: radio with Yes (true) / No (false), defaults to Yes, mapped to the entity's
+ * `is_active` boolean column. Option values are the strings "true"/"false" because radio
+ * inputs submit strings; the backend parses them with parseBooleanFlag.
+ */
+export const ACTIVE_FIELD_TYPE = 'radio';
+export const ACTIVE_RADIO_OPTIONS: ReadonlyArray<{ label: string; value: string; isDefault: boolean }> = [
+  { label: 'Yes', value: 'true', isDefault: true },
+  { label: 'No', value: 'false', isDefault: false },
+];
+
 function buildActiveFieldSeed(moduleSlug: string): FormBuilderFieldSeed {
   return {
     id: activeFieldId(moduleSlug),
     key: ACTIVE_FIELD_KEY,
     label: 'Active',
     name: ACTIVE_FIELD_KEY,
-    type: 'toggle',
+    type: ACTIVE_FIELD_TYPE,
     isRequired: false,
     isEditable: false,
     isSystemField: true,
     systemMappingKey: ACTIVE_FIELD_KEY,
     defaultValue: true,
+    options: ACTIVE_RADIO_OPTIONS.map((option) => ({ ...option })),
   };
 }
 
-/** Extra schema props for toggle fields (all other types return nothing). */
+function activeRadioSchemaOptions(): Array<Record<string, unknown>> {
+  return ACTIVE_RADIO_OPTIONS.map((option, sortOrder) => ({
+    label: option.label,
+    value: option.value,
+    isDefault: option.isDefault,
+    sortOrder,
+  }));
+}
+
+/** Extra schema props for the Active radio field (all other fields return nothing). */
 export function toggleFieldSchemaExtras(item: FormBuilderFieldSeed): Record<string, unknown> {
-  return item.type === 'toggle' ? { defaultValue: item.defaultValue ?? true } : {};
+  return item.key === ACTIVE_FIELD_KEY && item.type === ACTIVE_FIELD_TYPE
+    ? { defaultValue: item.defaultValue ?? true }
+    : {};
+}
+
+function isActiveFieldEntry(field: any, moduleSlug: string): boolean {
+  if (!field || typeof field !== 'object') return false;
+  return (
+    String(field.id || '').trim() === activeFieldId(moduleSlug) ||
+    [field.fieldKey, field.key, field.name, field.systemMappingKey].some(
+      (value) => String(value || '').trim() === ACTIVE_FIELD_KEY,
+    )
+  );
+}
+
+function isActiveRadioField(field: any): boolean {
+  const type = String(field.fieldTypeName || field.type || '').trim().toLowerCase();
+  if (type !== ACTIVE_FIELD_TYPE) return false;
+  const values = (Array.isArray(field.options) ? field.options : []).map((option: any) =>
+    String(option && typeof option === 'object' ? option.value ?? option.id : option)
+      .trim()
+      .toLowerCase(),
+  );
+  return values.includes('true') && values.includes('false');
 }
 
 /**
@@ -113,18 +156,23 @@ export function ensureActiveSeedField(
     return { fields, changed: false };
   }
 
-  const seedId = activeFieldId(moduleSlug);
-  const exists = fields.some(
-    (field) =>
-      field &&
-      typeof field === 'object' &&
-      (String(field.id || '').trim() === seedId ||
-        [field.fieldKey, field.key, field.name, field.systemMappingKey].some(
-          (value) => String(value || '').trim() === ACTIVE_FIELD_KEY,
-        )),
-  );
-  if (exists) {
-    return { fields, changed: false };
+  const existingIndex = fields.findIndex((field) => isActiveFieldEntry(field, moduleSlug));
+  if (existingIndex >= 0) {
+    const existing = fields[existingIndex];
+    // Already the radio version: nothing to do.
+    if (isActiveRadioField(existing)) {
+      return { fields, changed: false };
+    }
+    // Earlier version (toggle switch): convert in place, keeping id, position and other props.
+    const migrated = [...fields];
+    migrated[existingIndex] = {
+      ...existing,
+      fieldTypeName: ACTIVE_FIELD_TYPE,
+      ...(Object.prototype.hasOwnProperty.call(existing, 'type') ? { type: ACTIVE_FIELD_TYPE } : {}),
+      defaultValue: existing.defaultValue ?? true,
+      options: activeRadioSchemaOptions(),
+    };
+    return { fields: migrated, changed: true };
   }
 
   const seed = buildActiveFieldSeed(moduleSlug);
@@ -150,6 +198,7 @@ export function ensureActiveSeedField(
         systemMappingKey: ACTIVE_FIELD_KEY,
         isShow: true,
         defaultValue: true,
+        options: activeRadioSchemaOptions(),
         ...(hasKey('sortOrder') ? { sortOrder: fields.length } : {}),
         ...(hasKey('order') ? { order: fields.length } : {}),
       },
@@ -158,9 +207,16 @@ export function ensureActiveSeedField(
 }
 
 
-/** Items default field "Reporting Group" (dropdown of reporting categories, synced with the item <-> reporting category M2M). */
+/**
+ * Items default field "Reporting Group" (dropdown of reporting categories, synced with the item <-> reporting category M2M).
+ * The dynamic source endpoint is the builder module slug reporting-groups so the Form Builder
+ * "Select Module" shows Reporting Groups preselected. The frontend flattens that module's nested
+ * categories into "Group / Category" options whose value is the reporting category id.
+ */
 export const REPORTING_GROUP_FIELD_KEY = 'reporting_group';
 export const REPORTING_GROUP_FIELD_ID = 'fld_reporting_group_items';
+export const REPORTING_GROUP_MODULE_SLUG = 'reporting-groups';
+const LEGACY_REPORTING_GROUP_ENDPOINTS = ['reporting-categories', 'reporting_categories', 'reportingcategories'];
 
 function fieldIdentityValues(field: any): string[] {
   if (!field || typeof field !== 'object') return [];
@@ -188,7 +244,7 @@ function buildReportingGroupSchemaField(): Record<string, unknown> {
     optionSource: {
       type: 'dynamic',
       method: 'GET',
-      endpoint: 'reporting-categories',
+      endpoint: REPORTING_GROUP_MODULE_SLUG,
       response: {
         dataPath: 'data',
         labelKey: 'name',
@@ -196,6 +252,41 @@ function buildReportingGroupSchemaField(): Record<string, unknown> {
       },
     },
   };
+}
+
+/**
+ * Existing Reporting Group field: point a missing or legacy (reporting-categories) dynamic source
+ * at the builder module slug reporting-groups. Other custom sources are left untouched.
+ */
+function fixReportingGroupOptionSource(
+  fields: any[],
+  index: number,
+): { fields: any[]; changed: boolean } {
+  const field = fields[index];
+  const source = field.optionSource && typeof field.optionSource === 'object' ? field.optionSource : null;
+  let endpoint = String(source?.endpoint || '').trim().toLowerCase().split('?')[0];
+  while (endpoint.startsWith('/')) endpoint = endpoint.slice(1);
+  while (endpoint.endsWith('/')) endpoint = endpoint.slice(0, -1);
+  const isLegacy = !source || !endpoint || LEGACY_REPORTING_GROUP_ENDPOINTS.includes(endpoint);
+  const isDynamic = !source || !source.type || String(source.type).toLowerCase() === 'dynamic';
+  if (!isLegacy || !isDynamic) {
+    return { fields, changed: false };
+  }
+
+  const seedSource = buildReportingGroupSchemaField().optionSource as Record<string, unknown>;
+  const next = [...fields];
+  next[index] = {
+    ...field,
+    optionSource: {
+      ...(source || {}),
+      ...seedSource,
+      response: {
+        ...((seedSource.response as Record<string, unknown>) || {}),
+        ...((source && source.response) || {}),
+      },
+    },
+  };
+  return { fields: next, changed: true };
 }
 
 /**
@@ -211,7 +302,7 @@ export function ensureReportingGroupSeedField(
     return { fields, changed: false };
   }
 
-  const exists = fields.some(
+  const existingIndex = fields.findIndex(
     (field) =>
       field &&
       typeof field === 'object' &&
@@ -219,8 +310,8 @@ export function ensureReportingGroupSeedField(
         fieldIdentityValues(field).includes(REPORTING_GROUP_FIELD_KEY) ||
         String(field.label || '').trim().toLowerCase() === 'reporting group'),
   );
-  if (exists) {
-    return { fields, changed: false };
+  if (existingIndex >= 0) {
+    return fixReportingGroupOptionSource(fields, existingIndex);
   }
 
   const next = [...fields];
@@ -488,7 +579,7 @@ const itemsDefaultFields: readonly FormBuilderFieldSeed[] = [
     optionSource: {
       type: 'dynamic',
       method: 'GET',
-      endpoint: 'reporting-categories',
+      endpoint: REPORTING_GROUP_MODULE_SLUG,
       response: {
         dataPath: 'data',
         labelKey: 'name',
