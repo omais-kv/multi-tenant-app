@@ -69,6 +69,10 @@ export class User {
   @Column({ name: 'is_system', type: 'boolean', default: false })
   isSystem: boolean;
 
+  /** Active toggle (form-builder default field `is_active`). Existing rows default to active. */
+  @Column({ name: 'is_active', type: 'boolean', default: true })
+  isActive: boolean;
+
   @CreateDateColumn()
   createdAt: Date;
 

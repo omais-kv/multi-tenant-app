@@ -16,10 +16,13 @@ import {
   FormVersion,
 } from '../entities';
 import {
+  ensureActiveSeedField,
+  ensureReportingGroupSeedField,
   FORM_BUILDER_MODULE_SEEDS,
   FormBuilderFieldSeed,
   FormBuilderModuleType,
   resolveFormBuilderModuleType,
+  toggleFieldSchemaExtras,
 } from '../config/module-seeds';
 import { AuditLogService } from './audit-log.service';
 import { DynamicFieldsService } from './dynamic-fields.service';
@@ -147,13 +150,15 @@ export class FormsService {
       this.dynamicFieldsService.backfillMissingFieldIds(rawFields, slug);
     const { fields: withReadonly, changed: readonlyChanged } =
       this.repairIdentityFieldsReadonly(withIds);
-    const { fields, changed: imageChanged } = this.ensureImageSeedField(
+    const { fields: withImage, changed: imageChanged } = this.ensureImageSeedField(
       req,
       withReadonly,
       slug,
     );
+    const { fields: withActive, changed: activeChanged } = ensureActiveSeedField(withImage, slug);
+    const { fields, changed: reportingGroupChanged } = ensureReportingGroupSeedField(withActive, slug);
 
-    if (!idsChanged && !readonlyChanged && !imageChanged) return form;
+    if (!idsChanged && !readonlyChanged && !imageChanged && !activeChanged && !reportingGroupChanged) return form;
 
     form.autosaveSchema = { ...(form.autosaveSchema || {}), fields };
     return formRepo.save(form);
@@ -535,6 +540,7 @@ export class FormsService {
         isSystemField: item.isSystemField ?? false,
         systemMappingKey: item.isSystemField ? (item.systemMappingKey ?? item.key) : null,
         isShow: item.isShow ?? true,
+        ...toggleFieldSchemaExtras(item),
         ...(item.optionSource ? { optionSource: item.optionSource } : {}),
         ...(item.type === 'dropdown' || item.options?.length
           ? {
@@ -598,7 +604,11 @@ export class FormsService {
         const rawFields = Array.isArray(activeVersion.schemaSnapshot.fields)
           ? activeVersion.schemaSnapshot.fields
           : [];
-        const { fields, changed } = this.repairIdentityFieldsReadonly(rawFields);
+        const { fields: repairedFields, changed: repairChanged } =
+          this.repairIdentityFieldsReadonly(rawFields);
+        const { fields: withActive, changed: activeChanged } = ensureActiveSeedField(repairedFields, slug);
+        const { fields, changed: reportingGroupChanged } = ensureReportingGroupSeedField(withActive, slug);
+        const changed = repairChanged || activeChanged || reportingGroupChanged;
         if (changed) {
           activeVersion.schemaSnapshot = {
             ...activeVersion.schemaSnapshot,

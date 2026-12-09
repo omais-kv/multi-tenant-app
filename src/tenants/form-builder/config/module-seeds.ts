@@ -33,7 +33,10 @@ export type FormBuilderFieldSeed = {
   referenceImages?: unknown[];
   /** @deprecated Prefer `referenceImages`. */
   referenceImage?: unknown;
-  /** @deprecated Prefer `referenceImages`. */
+  /**
+   * Initial value for non-image fields (e.g. `true` for the `toggle` Active field).
+   * For image fields this is a deprecated alias - prefer `referenceImages`.
+   */
   defaultValue?: unknown;
   /** When true, allow multiple user uploads (see minFiles/maxFiles). */
   multiple?: boolean;
@@ -60,6 +63,190 @@ function generateFieldId(): string {
   const timestamp = Date.now();
   const randomString = Math.random().toString(36).substring(2, 9);
   return `fld_${timestamp}_${randomString}`;
+}
+
+/** Field key, DB column and payload key of the Active toggle on users, items and vendors. */
+export const ACTIVE_FIELD_KEY = 'is_active';
+
+/** Modules whose default form includes the Active toggle (their tables have an `is_active` column). */
+export const ACTIVE_FIELD_MODULE_SLUGS: readonly string[] = ['users', 'items', 'vendors'];
+
+/**
+ * Stable, per-module field id (unlike the generated ids above) so the Active field can be
+ * added to existing tenant schemas idempotently.
+ */
+function activeFieldId(moduleSlug: string): string {
+  return `fld_is_active_${moduleSlug}`;
+}
+
+/** Active toggle: boolean, defaults to true, mapped to the entity's `is_active` column. */
+function buildActiveFieldSeed(moduleSlug: string): FormBuilderFieldSeed {
+  return {
+    id: activeFieldId(moduleSlug),
+    key: ACTIVE_FIELD_KEY,
+    label: 'Active',
+    name: ACTIVE_FIELD_KEY,
+    type: 'toggle',
+    isRequired: false,
+    isEditable: false,
+    isSystemField: true,
+    systemMappingKey: ACTIVE_FIELD_KEY,
+    defaultValue: true,
+  };
+}
+
+/** Extra schema props for toggle fields (all other types return nothing). */
+export function toggleFieldSchemaExtras(item: FormBuilderFieldSeed): Record<string, unknown> {
+  return item.type === 'toggle' ? { defaultValue: item.defaultValue ?? true } : {};
+}
+
+/**
+ * Adds the Active toggle to an existing form schema (existing tenants / published snapshots)
+ * when the module should have it and the schema has no `is_active` field yet.
+ * Empty schemas are left alone so custom/blank forms are never seeded implicitly.
+ */
+export function ensureActiveSeedField(
+  fields: any[],
+  moduleSlug: string,
+): { fields: any[]; changed: boolean } {
+  if (!ACTIVE_FIELD_MODULE_SLUGS.includes(moduleSlug) || !Array.isArray(fields) || !fields.length) {
+    return { fields, changed: false };
+  }
+
+  const seedId = activeFieldId(moduleSlug);
+  const exists = fields.some(
+    (field) =>
+      field &&
+      typeof field === 'object' &&
+      (String(field.id || '').trim() === seedId ||
+        [field.fieldKey, field.key, field.name, field.systemMappingKey].some(
+          (value) => String(value || '').trim() === ACTIVE_FIELD_KEY,
+        )),
+  );
+  if (exists) {
+    return { fields, changed: false };
+  }
+
+  const seed = buildActiveFieldSeed(moduleSlug);
+  const last = fields[fields.length - 1];
+  const hasKey = (key: string) => !!last && typeof last === 'object' && key in last;
+  return {
+    changed: true,
+    fields: [
+      ...fields,
+      {
+        id: seed.id,
+        fieldKey: seed.key,
+        label: seed.label,
+        name: seed.name,
+        fieldTypeName: seed.type,
+        placeholder: '',
+        helpText: null,
+        isRequired: false,
+        isEditable: false,
+        isUnique: false,
+        isReadonly: false,
+        isSystemField: true,
+        systemMappingKey: ACTIVE_FIELD_KEY,
+        isShow: true,
+        defaultValue: true,
+        ...(hasKey('sortOrder') ? { sortOrder: fields.length } : {}),
+        ...(hasKey('order') ? { order: fields.length } : {}),
+      },
+    ],
+  };
+}
+
+
+/** Items default field "Reporting Group" (dropdown of reporting categories, synced with the item <-> reporting category M2M). */
+export const REPORTING_GROUP_FIELD_KEY = 'reporting_group';
+export const REPORTING_GROUP_FIELD_ID = 'fld_reporting_group_items';
+
+function fieldIdentityValues(field: any): string[] {
+  if (!field || typeof field !== 'object') return [];
+  return [field.fieldKey, field.key, field.name, field.systemMappingKey].map((value) =>
+    String(value || '').trim().toLowerCase(),
+  );
+}
+
+function buildReportingGroupSchemaField(): Record<string, unknown> {
+  return {
+    id: REPORTING_GROUP_FIELD_ID,
+    fieldKey: REPORTING_GROUP_FIELD_KEY,
+    label: 'Reporting Group',
+    name: REPORTING_GROUP_FIELD_KEY,
+    fieldTypeName: 'dropdown',
+    placeholder: 'Select reporting group',
+    helpText: null,
+    isRequired: false,
+    isEditable: true,
+    isUnique: false,
+    isReadonly: false,
+    isSystemField: false,
+    systemMappingKey: null,
+    isShow: true,
+    optionSource: {
+      type: 'dynamic',
+      method: 'GET',
+      endpoint: 'reporting-categories',
+      response: {
+        dataPath: 'data',
+        labelKey: 'name',
+        valueKey: 'id',
+      },
+    },
+  };
+}
+
+/**
+ * Adds the Reporting Group dropdown to an existing Items form schema when it is missing
+ * (existing tenants). Inserted right after the Vendor field, falling back to just before the
+ * Active toggle, otherwise appended. Empty schemas are left alone. Idempotent.
+ */
+export function ensureReportingGroupSeedField(
+  fields: any[],
+  moduleSlug: string,
+): { fields: any[]; changed: boolean } {
+  if (moduleSlug !== 'items' || !Array.isArray(fields) || !fields.length) {
+    return { fields, changed: false };
+  }
+
+  const exists = fields.some(
+    (field) =>
+      field &&
+      typeof field === 'object' &&
+      (String(field.id || '').trim() === REPORTING_GROUP_FIELD_ID ||
+        fieldIdentityValues(field).includes(REPORTING_GROUP_FIELD_KEY) ||
+        String(field.label || '').trim().toLowerCase() === 'reporting group'),
+  );
+  if (exists) {
+    return { fields, changed: false };
+  }
+
+  const next = [...fields];
+  const vendorIndex = next.findIndex((field) => fieldIdentityValues(field).includes('vendor_id'));
+  const activeIndex = next.findIndex(
+    (field) =>
+      String(field?.id || '').trim() === 'fld_is_active_items' ||
+      fieldIdentityValues(field).includes(ACTIVE_FIELD_KEY),
+  );
+
+  let insertAt = next.length;
+  if (vendorIndex >= 0) {
+    insertAt = vendorIndex + 1;
+  } else if (activeIndex >= 0) {
+    insertAt = activeIndex;
+  }
+
+  const anchor = next[insertAt - 1] ?? next[insertAt];
+  const reportingGroupField: Record<string, unknown> = buildReportingGroupSchemaField();
+  if (anchor && typeof anchor === 'object') {
+    if ('sortOrder' in anchor) reportingGroupField.sortOrder = insertAt;
+    if ('order' in anchor) reportingGroupField.order = insertAt;
+  }
+
+  next.splice(insertAt, 0, reportingGroupField);
+  return { fields: next, changed: true };
 }
 
 const userDefaultFields: readonly FormBuilderFieldSeed[] = [
@@ -210,6 +397,7 @@ const userDefaultFields: readonly FormBuilderFieldSeed[] = [
       { label: 'Sunday', value: 'sunday' },
     ],
   },
+  buildActiveFieldSeed('users'),
 ];
 
 const itemsDefaultFields: readonly FormBuilderFieldSeed[] = [
@@ -323,6 +511,7 @@ const itemsDefaultFields: readonly FormBuilderFieldSeed[] = [
     helpText: 'Local test field — reference uses the bundled eusocial logo.',
     referenceImages: [],
   },
+  buildActiveFieldSeed('items'),
 ];
 
 const vendorDefaultFields: readonly FormBuilderFieldSeed[] = [
@@ -503,6 +692,7 @@ const vendorDefaultFields: readonly FormBuilderFieldSeed[] = [
     isEditable: true,
     placeholder: 'Enter Instructions',
   },
+  buildActiveFieldSeed('vendors'),
 ];
 
 const locationDefaultFields: readonly FormBuilderFieldSeed[] = [

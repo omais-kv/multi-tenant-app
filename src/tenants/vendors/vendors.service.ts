@@ -14,11 +14,16 @@ export class VendorsService extends TenantAbstractService<Vendor> {
   private readonly fallbackSystemFieldKeys = new Set([
     'id',
     'vendor_name',
+    'is_active',
     'created_at',
     'updated_at',
     'created_by',
     'updated_by',
   ]);
+
+  private readonly relationFieldAliases: Record<string, string> = {
+    isActive: 'is_active',
+  };
 
   private readonly ignoredPayloadKeys = new Set([
     'id',
@@ -52,6 +57,7 @@ export class VendorsService extends TenantAbstractService<Vendor> {
   private getContext(req: any): Promise<DynamicSchemaContext> {
     return this.dynamicFields.getSchemaContext(req, this.moduleSlug, {
       fallbackSystemFieldKeys: this.fallbackSystemFieldKeys,
+      relationFieldAliases: this.relationFieldAliases,
     });
   }
 
@@ -105,6 +111,14 @@ export class VendorsService extends TenantAbstractService<Vendor> {
     ) {
       vendor.vendorName = String(staticPayload.vendor_name).trim();
     }
+
+    // Active toggle: new vendors default to active; updates only change it when sent.
+    const isActive = this.dynamicFields.parseBooleanFlag(staticPayload.is_active);
+    if (isActive !== undefined) {
+      vendor.isActive = isActive;
+    } else if (isCreate) {
+      vendor.isActive = true;
+    }
   }
 
   private buildVendorResponse(
@@ -114,12 +128,14 @@ export class VendorsService extends TenantAbstractService<Vendor> {
   ): Record<string, any> {
     return this.dynamicFields.buildResponse(
       context,
-      { vendor_name: vendor.vendorName },
+      { vendor_name: vendor.vendorName, is_active: vendor.isActive ?? true },
       dynamicData,
       {
         id: vendor.id,
         // Dropdown optionSource uses labelKey: 'name' (e.g. Item → Select Vendor).
         name: vendor.vendorName,
+        // Flat flag so dropdown/lookup consumers can hide inactive records client-side.
+        is_active: vendor.isActive ?? true,
         created_by: vendor.createdBy,
         updated_by: vendor.updatedBy,
         created_at: vendor.createdAt,
@@ -336,6 +352,11 @@ export class VendorsService extends TenantAbstractService<Vendor> {
         const canonicalKey = this.dynamicFields.resolveCanonicalKey(context, key);
         if (canonicalKey === 'vendor_name') {
           qb.andWhere('vendor.vendorName ILIKE :vendor_name', { vendor_name: `%${value}%` });
+        } else if (canonicalKey === 'is_active') {
+          const isActive = this.dynamicFields.parseBooleanFlag(value);
+          if (isActive !== undefined) {
+            qb.andWhere('vendor.isActive = :isActive', { isActive });
+          }
         } else {
           trueDynamicFilters[key] = value;
         }
@@ -368,6 +389,7 @@ export class VendorsService extends TenantAbstractService<Vendor> {
         data,
       };
     } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       console.error('Vendor search failed:', error);
       throw new InternalServerErrorException(`Failed to search vendors: ${(error as Error).message}`);
     }

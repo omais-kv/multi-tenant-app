@@ -219,7 +219,7 @@ describe('ItemsService dynamic fields', () => {
       ]),
     };
 
-    const itemRepo = { createQueryBuilder: jest.fn().mockReturnValue(qb) };
+    const itemRepo = { createQueryBuilder: jest.fn().mockReturnValue(qb), find: jest.fn().mockResolvedValue([]) };
 
     const dynamicRepo = {
       createQueryBuilder: jest.fn(),
@@ -269,7 +269,7 @@ describe('ItemsService dynamic fields', () => {
       getRawMany: jest.fn().mockResolvedValue([{ entityId: '1' }]),
     };
 
-    const itemRepo = { createQueryBuilder: jest.fn().mockReturnValue(qb) };
+    const itemRepo = { createQueryBuilder: jest.fn().mockReturnValue(qb), find: jest.fn().mockResolvedValue([]) };
 
     const dynamicRepo = {
       createQueryBuilder: jest.fn().mockReturnValue(dynamicFilterQb),
@@ -303,6 +303,7 @@ describe('ItemsService dynamic fields', () => {
     const { moduleRepo, formRepo, versionRepo } = buildSchemaRepos();
 
     const itemRepo = {
+      find: jest.fn().mockResolvedValue([]),
       findAndCount: jest.fn().mockResolvedValue([
         [{ id: 1, itemName: 'Beef Sirloin', createdAt: new Date(), updatedAt: new Date() }],
         1,

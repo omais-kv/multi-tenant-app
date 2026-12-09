@@ -1,6 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { In, Repository } from 'typeorm';
-import { FORM_BUILDER_MODULE_SEEDS } from '../config/module-seeds';
+import {
+  ensureActiveSeedField,
+  ensureReportingGroupSeedField,
+  FORM_BUILDER_MODULE_SEEDS,
+} from '../config/module-seeds';
 import { DynamicModule, EntityDynamicData, Form, FormVersion } from '../entities';
 
 export interface DynamicFieldDefinition {
@@ -82,6 +86,31 @@ export class DynamicFieldsService {
       return Object.keys(record).length > 0;
     }
     return true;
+  }
+
+  /**
+   * Parses an on/off payload value (boolean, 1/0, 'true'/'false', 'yes'/'no', 'on'/'off').
+   * Returns undefined when the value is absent (undefined / null / ''), and throws a 400
+   * when it is present but not boolean-like. Used for the Active toggle (`is_active`).
+   */
+  parseBooleanFlag(value: unknown, key = 'is_active', label = 'Active'): boolean | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'number' && (value === 0 || value === 1)) return value === 1;
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === '') return undefined;
+      if (['true', '1', 'yes', 'on'].includes(normalized)) return true;
+      if (['false', '0', 'no', 'off'].includes(normalized)) return false;
+    }
+
+    const message = `${label} must be true or false.`;
+    throw new BadRequestException({
+      message: [message],
+      error: 'Bad Request',
+      statusCode: 400,
+      fields: { [key]: message },
+    });
   }
 
   private generateFieldId(): string {
@@ -246,7 +275,10 @@ export class DynamicFieldsService {
     const schemaFields: SchemaFieldRef[] = [];
     const fieldDefinitions = new Map<string, DynamicFieldDefinition>();
 
-    const fields = backfilledFields;
+    // Existing tenants: expose the Active toggle (is_active) even before the stored schema is
+    // re-saved, so responses carry it. Persisted by FormsService when the form is loaded.
+    const { fields: withActive } = ensureActiveSeedField(backfilledFields, slug);
+    const { fields } = ensureReportingGroupSeedField(withActive, slug);
 
     // Pass 1: record authoritative ownership of every field's identity keys so a
     // field can never later claim another field's id/canonical/fieldKey/name via

@@ -4,6 +4,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
   UnauthorizedException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
@@ -49,6 +50,8 @@ const DEFAULT_ROLE_MODULE_PERMISSIONS = [
   'view-permission',
   'delete-permission',
 ] as const;
+
+export const INACTIVE_ACCOUNT_MESSAGE = 'Your account is inactive. Contact your administrator.';
 
 @Injectable()
 export class TenantAuthService {
@@ -494,6 +497,13 @@ export class TenantAuthService {
       .execute();
   }
 
+  /** Deactivated tenant users (is_active = false) cannot log in or refresh their session. */
+  private assertUserIsActive(user: User): void {
+    if (user?.isActive === false) {
+      throw new ForbiddenException(INACTIVE_ACCOUNT_MESSAGE);
+    }
+  }
+
   private async clearRefreshTokens(tenantConnection: DataSource, userId: number): Promise<void> {
     await this.getRefreshTokenRepo(tenantConnection)
       .createQueryBuilder()
@@ -790,6 +800,10 @@ export class TenantAuthService {
         throw new UnauthorizedException('Invalid credentials');
       }
 
+      // Checked only after the password is verified so the inactive status is not
+      // revealed to someone who does not know the credentials.
+      this.assertUserIsActive(user);
+
       const rolePermissionNames = (user.role?.permissions ?? []).map((permission) => permission.name);
       const resolvedPermissions = await this.resolveEffectivePermissions(tenantConnection, user);
       const permissionNames = resolvedPermissions.map((permission) => permission.name);
@@ -834,7 +848,11 @@ export class TenantAuthService {
         ...tokens,
       };
     } catch (error) {
-      if (error instanceof BadRequestException || error instanceof UnauthorizedException) {
+      if (
+        error instanceof BadRequestException ||
+        error instanceof UnauthorizedException ||
+        error instanceof ForbiddenException
+      ) {
         throw error;
       }
 
@@ -1095,6 +1113,11 @@ export class TenantAuthService {
       throw new UnauthorizedException('Invalid refresh token.');
     }
 
+    if (user.isActive === false) {
+      await this.clearRefreshTokens(tenantConnection, user.id);
+      throw new ForbiddenException(INACTIVE_ACCOUNT_MESSAGE);
+    }
+
     return this.buildAuthSessionResponse(
       req,
       tenantConnection,
@@ -1121,6 +1144,8 @@ export class TenantAuthService {
     if (!user) {
       throw new UnauthorizedException('Invalid session.');
     }
+
+    this.assertUserIsActive(user);
 
     return this.buildAuthSessionResponse(
       req,
