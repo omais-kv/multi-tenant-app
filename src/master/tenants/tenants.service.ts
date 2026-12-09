@@ -25,7 +25,11 @@ import {Permission} from '../../tenants/permission/entities';
 import {ApiResponse} from '../../common/abstract';
 import {resolvePermissionModuleName} from '../../common/utils/permission-module';
 import {isValidIanaTimeZone} from '../../common/utils/timezone.util';
-import { FORM_BUILDER_MODULE_SEEDS, FormBuilderFieldSeed } from '../../tenants/form-builder/config/module-seeds';
+import {
+  FORM_BUILDER_MODULE_SEEDS,
+  FormBuilderFieldSeed,
+  toggleFieldSchemaExtras,
+} from '../../tenants/form-builder/config/module-seeds';
 import {
   DynamicModule,
   Form,
@@ -1104,6 +1108,7 @@ export class TenantsService {
           isSystemField: item.isSystemField ?? false,
           systemMappingKey: item.isSystemField ? (item.systemMappingKey ?? item.key) : null,
           isShow: item.isShow ?? true,
+          ...toggleFieldSchemaExtras(item),
           ...(item.type === 'image'
             ? {
                 referenceImages:

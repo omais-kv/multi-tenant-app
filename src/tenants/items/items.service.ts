@@ -11,6 +11,7 @@ const REPORTING_CATEGORY_PAYLOAD_KEYS = [
   'reporting_group',
   'reportingCategoryIds',
   'reporting_category_ids',
+  'reporting_category_id',
 ] as const;
 
 @Injectable()
@@ -20,11 +21,16 @@ export class ItemsService extends TenantAbstractService<Item> {
   private readonly fallbackSystemFieldKeys = new Set([
     'id',
     'item_name',
+    'is_active',
     'created_at',
     'updated_at',
     'created_by',
     'updated_by',
   ]);
+
+  private readonly relationFieldAliases: Record<string, string> = {
+    isActive: 'is_active',
+  };
 
   private readonly ignoredPayloadKeys = new Set([
     'id',
@@ -58,6 +64,7 @@ export class ItemsService extends TenantAbstractService<Item> {
   private getContext(req: any): Promise<DynamicSchemaContext> {
     return this.dynamicFields.getSchemaContext(req, this.moduleSlug, {
       fallbackSystemFieldKeys: this.fallbackSystemFieldKeys,
+      relationFieldAliases: this.relationFieldAliases,
     });
   }
 
@@ -110,6 +117,14 @@ export class ItemsService extends TenantAbstractService<Item> {
       (isCreate || this.dynamicFields.hasPresentValue(staticPayload.item_name))
     ) {
       item.itemName = String(staticPayload.item_name).trim();
+    }
+
+    // Active toggle: new items default to active; updates only change it when sent.
+    const isActive = this.dynamicFields.parseBooleanFlag(staticPayload.is_active);
+    if (isActive !== undefined) {
+      item.isActive = isActive;
+    } else if (isCreate) {
+      item.isActive = true;
     }
   }
 
@@ -195,12 +210,14 @@ export class ItemsService extends TenantAbstractService<Item> {
     const resolvedDynamic = this.applyReportingGroupFromRelations(dynamicData, item, context);
     return this.dynamicFields.buildResponse(
       context,
-      { item_name: item.itemName },
+      { item_name: item.itemName, is_active: item.isActive ?? true },
       resolvedDynamic,
       {
         id: item.id,
         // Dropdown optionSource uses labelKey: 'name'.
         name: item.itemName,
+        // Flat flag so dropdown/lookup consumers can hide inactive records client-side.
+        is_active: item.isActive ?? true,
         created_at: item.createdAt,
         updated_at: item.updatedAt,
       },
@@ -341,6 +358,23 @@ export class ItemsService extends TenantAbstractService<Item> {
     }
   }
 
+  /**
+   * Loads the item <-> reporting category M2M for list rows so the default Reporting Group
+   * field shows the assigned category (same as findOne), without changing the row query itself.
+   */
+  private async loadReportingCategoriesFor(repo: Repository<Item>, items: Item[]): Promise<void> {
+    const ids = items.map((item) => item.id).filter((id) => id !== undefined && id !== null);
+    if (!ids.length) return;
+    const withCategories = await repo.find({
+      where: { id: In(ids) } as any,
+      relations: ['reportingCategories'],
+    });
+    const byId = new Map(withCategories.map((item) => [item.id, item.reportingCategories || []]));
+    for (const item of items) {
+      item.reportingCategories = byId.get(item.id) ?? [];
+    }
+  }
+
   async paginate(req: any, page = 1, relations: string[] = [], limit?: number): Promise<any> {
     try {
       const repo = this.getRepo(req);
@@ -354,6 +388,7 @@ export class ItemsService extends TenantAbstractService<Item> {
       }
 
       const [data, total] = await repo.findAndCount(queryOptions);
+      await this.loadReportingCategoriesFor(repo, data);
       const context = await this.getContext(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(
         req,
@@ -432,6 +467,11 @@ export class ItemsService extends TenantAbstractService<Item> {
         const canonicalKey = this.dynamicFields.resolveCanonicalKey(context, key);
         if (canonicalKey === 'item_name') {
           qb.andWhere('item.itemName ILIKE :item_name', { item_name: `%${value}%` });
+        } else if (canonicalKey === 'is_active') {
+          const isActive = this.dynamicFields.parseBooleanFlag(value);
+          if (isActive !== undefined) {
+            qb.andWhere('item.isActive = :isActive', { isActive });
+          }
         } else {
           trueDynamicFilters[key] = value;
         }
@@ -446,6 +486,7 @@ export class ItemsService extends TenantAbstractService<Item> {
       }
 
       const items = await qb.orderBy('item.id', 'DESC').take(take).getMany();
+      await this.loadReportingCategoriesFor(repo, items);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(
         req,
         context.moduleId,
@@ -462,6 +503,7 @@ export class ItemsService extends TenantAbstractService<Item> {
         data,
       };
     } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       console.error('Item search failed:', error);
       throw new InternalServerErrorException(`Failed to search items: ${(error as Error).message}`);
     }

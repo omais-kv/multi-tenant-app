@@ -12,6 +12,7 @@ import {
 import {
   FORM_BUILDER_MODULE_SEEDS,
   FormBuilderFieldSeed,
+  toggleFieldSchemaExtras,
 } from '../../tenants/form-builder/config/module-seeds';
 import { toDbNameSlug, toSubdomainSlug } from '../../utils';
 import { resolvePermissionModuleName } from '../../common/utils/permission-module';
@@ -276,6 +277,7 @@ export class TenantSeeder implements ISeeder {
       isSystemField: item.isSystemField ?? false,
       systemMappingKey: item.isSystemField ? (item.systemMappingKey ?? item.key) : null,
       isShow: item.isShow ?? true,
+      ...toggleFieldSchemaExtras(item),
       ...(item.type === 'image'
         ? {
             referenceImages:

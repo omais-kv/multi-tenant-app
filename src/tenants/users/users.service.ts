@@ -58,6 +58,7 @@ export class UsersService extends TenantAbstractService<User> {
     'job_position_id',
     'phone_number',
     'is_system',
+    'is_active',
     'created_at',
     'updated_at',
   ]);
@@ -70,6 +71,7 @@ export class UsersService extends TenantAbstractService<User> {
     job_position: 'job_position_id',
     phone: 'phone_number',
     phoneNumber: 'phone_number',
+    isActive: 'is_active',
   };
 
   private getFrontendBaseUrl(): string {
@@ -325,10 +327,13 @@ export class UsersService extends TenantAbstractService<User> {
         role_id: user.role?.id ?? null,
         job_position_id: user.jobPosition?.id ?? null,
         phone_number: user.phoneNumber ?? null,
+        is_active: user.isActive ?? true,
       },
       dynamicData,
       {
         id: user.id,
+        // Flat flag so dropdown/lookup consumers can hide inactive records client-side.
+        is_active: user.isActive ?? true,
         is_system: user.isSystem,
         created_at: user.createdAt,
         updated_at: user.updatedAt,
@@ -376,6 +381,14 @@ export class UsersService extends TenantAbstractService<User> {
       } else if (shouldApplyScalar(staticPayload.phone_number)) {
         user.phoneNumber = String(staticPayload.phone_number).trim();
       }
+    }
+
+    // Active toggle: new users default to active; updates only change it when sent.
+    const isActive = this.dynamicFields.parseBooleanFlag(staticPayload.is_active);
+    if (isActive !== undefined) {
+      user.isActive = isActive;
+    } else if (isCreate) {
+      user.isActive = true;
     }
 
     const roleId = this.coerceRelationId(staticPayload.role_id);
@@ -624,6 +637,11 @@ export class UsersService extends TenantAbstractService<User> {
 
       await this.applyStaticPayloadToUser(req, user, staticPayload);
 
+      const actorId = this.getActorId(req);
+      if (user.isActive === false && actorId !== null && Number(actorId) === Number(user.id)) {
+        throw new BadRequestException('You cannot deactivate your own account.');
+      }
+
       const updated = await userRepo.save(user);
       await this.dynamicFields.upsertDynamicRow(
         req,
@@ -790,6 +808,13 @@ export class UsersService extends TenantAbstractService<User> {
             }
             break;
           }
+          case 'is_active': {
+            const isActive = this.dynamicFields.parseBooleanFlag(value);
+            if (isActive !== undefined) {
+              qb.andWhere('user.isActive = :sysIsActive', { sysIsActive: isActive });
+            }
+            break;
+          }
           default:
             trueDynamicFilters[key] = value;
         }
@@ -827,6 +852,7 @@ export class UsersService extends TenantAbstractService<User> {
         data,
       };
     } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       console.error('Tenant user search failed:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(`Failed to search tenant users: ${errorMessage}`);
