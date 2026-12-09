@@ -6,7 +6,7 @@ import {
 } from './module-seeds';
 
 describe('Reporting Group default field on Items', () => {
-  it('is seeded once on the items module as a reporting-categories dropdown, right after Vendor', () => {
+  it('is seeded once on the items module as a reporting-groups dropdown, right after Vendor', () => {
     const seed = FORM_BUILDER_MODULE_SEEDS.find((m) => m.slug === 'items');
     const fields: any[] = [...(seed?.defaultFields || [])];
     const matches = fields.filter((f) => f.key === REPORTING_GROUP_FIELD_KEY);
@@ -14,7 +14,7 @@ describe('Reporting Group default field on Items', () => {
     expect(matches[0]).toMatchObject({
       label: 'Reporting Group',
       type: 'dropdown',
-      optionSource: { type: 'dynamic', endpoint: 'reporting-categories' },
+      optionSource: { type: 'dynamic', endpoint: 'reporting-groups' },
     });
     const vendorIndex = fields.findIndex((f) => f.key === 'vendor_id');
     expect(fields.indexOf(matches[0])).toBe(vendorIndex + 1);
@@ -46,7 +46,7 @@ describe('Reporting Group default field on Items', () => {
         isSystemField: false,
         optionSource: {
           type: 'dynamic',
-          endpoint: 'reporting-categories',
+          endpoint: 'reporting-groups',
           response: { dataPath: 'data', labelKey: 'name', valueKey: 'id' },
         },
         sortOrder: 2,
@@ -67,7 +67,12 @@ describe('Reporting Group default field on Items', () => {
     it('is idempotent and does not duplicate a seeded field with a random id', () => {
       const seeded = [
         { id: 'fld_vendor', fieldKey: 'vendor_id' },
-        { id: 'fld_1767000000_abc123', fieldKey: 'reporting_group', label: 'Reporting Group' },
+        {
+          id: 'fld_1767000000_abc123',
+          fieldKey: 'reporting_group',
+          label: 'Reporting Group',
+          optionSource: { type: 'dynamic', endpoint: 'reporting-groups' },
+        },
       ];
       const first = ensureReportingGroupSeedField(seeded, 'items');
       expect(first.changed).toBe(false);
@@ -80,7 +85,56 @@ describe('Reporting Group default field on Items', () => {
     });
 
     it('detects an existing field by label only', () => {
-      const fields = [{ id: 'fld_x', label: 'Reporting Group', fieldKey: 'custom_rg' }];
+      const fields = [
+        {
+          id: 'fld_x',
+          label: 'Reporting Group',
+          fieldKey: 'custom_rg',
+          optionSource: { type: 'dynamic', endpoint: 'reporting-groups' },
+        },
+      ];
+      expect(ensureReportingGroupSeedField(fields, 'items').changed).toBe(false);
+    });
+
+    it('repoints an existing Reporting Group field from the legacy reporting-categories source', () => {
+      const fields = [
+        { id: 'fld_vendor', fieldKey: 'vendor_id' },
+        {
+          id: 'fld_rg',
+          fieldKey: 'reporting_group',
+          label: 'Reporting Group',
+          fieldTypeName: 'dropdown',
+          optionSource: {
+            type: 'dynamic',
+            method: 'GET',
+            endpoint: 'reporting-categories',
+            response: { dataPath: 'data', labelKey: 'name', valueKey: 'id' },
+          },
+        },
+      ];
+      const { fields: next, changed } = ensureReportingGroupSeedField(fields, 'items');
+      expect(changed).toBe(true);
+      expect(next).toHaveLength(2);
+      expect(next[1].optionSource).toEqual({
+        type: 'dynamic',
+        method: 'GET',
+        endpoint: 'reporting-groups',
+        response: { dataPath: 'data', labelKey: 'name', valueKey: 'id' },
+      });
+      expect(ensureReportingGroupSeedField(next, 'items').changed).toBe(false);
+    });
+
+    it('adds the reporting-groups source when an existing Reporting Group field has none', () => {
+      const fields = [{ id: 'fld_rg', fieldKey: 'reporting_group' }];
+      const { fields: next, changed } = ensureReportingGroupSeedField(fields, 'items');
+      expect(changed).toBe(true);
+      expect(next[0].optionSource).toMatchObject({ type: 'dynamic', endpoint: 'reporting-groups' });
+    });
+
+    it('keeps a custom non-legacy source on an existing Reporting Group field', () => {
+      const fields = [
+        { id: 'fld_rg', fieldKey: 'reporting_group', optionSource: { type: 'dynamic', endpoint: 'locations' } },
+      ];
       expect(ensureReportingGroupSeedField(fields, 'items').changed).toBe(false);
     });
 

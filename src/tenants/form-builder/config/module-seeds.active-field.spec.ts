@@ -9,26 +9,32 @@ import {
 import { DynamicFieldsService } from '../services/dynamic-fields.service';
 
 describe('Active (is_active) default field', () => {
-  it('is seeded as a system toggle (default true) in users, items and vendors', () => {
+  it('is seeded as a system radio Yes/No (default Yes) in users, items and vendors', () => {
     for (const slug of ACTIVE_FIELD_MODULE_SLUGS) {
       const seed = FORM_BUILDER_MODULE_SEEDS.find((m) => m.slug === slug);
       const active = (seed?.defaultFields || []).filter((f: any) => f.key === ACTIVE_FIELD_KEY || f.name === ACTIVE_FIELD_KEY);
       expect(active).toHaveLength(1);
-      expect(active[0]).toMatchObject({ label: 'Active', type: 'toggle' });
+      expect(active[0]).toMatchObject({ label: 'Active', type: 'radio' });
+      expect((active[0] as any).options).toEqual([
+        { label: 'Yes', value: 'true', isDefault: true },
+        { label: 'No', value: 'false', isDefault: false },
+      ]);
       expect(toggleFieldSchemaExtras(active[0] as any)).toEqual({ defaultValue: true });
     }
     expect([...ACTIVE_FIELD_MODULE_SLUGS].sort()).toEqual(['items', 'users', 'vendors']);
   });
 
-  it('toggleFieldSchemaExtras only applies to toggle fields', () => {
+  it('toggleFieldSchemaExtras only applies to the Active radio field', () => {
     expect(toggleFieldSchemaExtras({ type: 'text' } as any)).toEqual({});
-    expect(toggleFieldSchemaExtras({ type: 'toggle', defaultValue: false } as any)).toEqual({ defaultValue: false });
+    expect(toggleFieldSchemaExtras({ key: 'is_active', type: 'radio', defaultValue: false } as any)).toEqual({
+      defaultValue: false,
+    });
   });
 
   describe('ensureActiveSeedField', () => {
     const legacy = () => [{ id: 'fld_a', fieldKey: 'a', name: 'a', sortOrder: 1 }];
 
-    it('appends the Active toggle to a legacy schema for each module', () => {
+    it('appends the Active radio (Yes/No) to a legacy schema for each module', () => {
       for (const slug of ACTIVE_FIELD_MODULE_SLUGS) {
         const { fields, changed } = ensureActiveSeedField(legacy(), slug);
         expect(changed).toBe(true);
@@ -37,7 +43,7 @@ describe('Active (is_active) default field', () => {
           id: `fld_is_active_${slug}`,
           fieldKey: 'is_active',
           label: 'Active',
-          fieldTypeName: 'toggle',
+          fieldTypeName: 'radio',
           isSystemField: true,
           systemMappingKey: 'is_active',
           isShow: true,
@@ -54,11 +60,44 @@ describe('Active (is_active) default field', () => {
       expect(second.fields).toHaveLength(2);
     });
 
-    it('does not duplicate when a field with the same key already exists under another id', () => {
+    it('converts an earlier toggle Active field to radio in place (same id and position)', () => {
+      const existing = [
+        { id: 'fld_a', fieldKey: 'a', name: 'a' },
+        {
+          id: 'fld_is_active_users',
+          fieldKey: 'is_active',
+          name: 'is_active',
+          fieldTypeName: 'toggle',
+          isSystemField: true,
+          systemMappingKey: 'is_active',
+          defaultValue: true,
+        },
+        { id: 'fld_b', fieldKey: 'b', name: 'b' },
+      ];
+      const { fields, changed } = ensureActiveSeedField(existing, 'users');
+      expect(changed).toBe(true);
+      expect(fields.map((f: any) => f.id)).toEqual(['fld_a', 'fld_is_active_users', 'fld_b']);
+      expect(fields[1]).toMatchObject({
+        fieldTypeName: 'radio',
+        isSystemField: true,
+        systemMappingKey: 'is_active',
+        defaultValue: true,
+      });
+      expect(fields[1].options.map((o: any) => [o.label, o.value])).toEqual([
+        ['Yes', 'true'],
+        ['No', 'false'],
+      ]);
+
+      const again = ensureActiveSeedField(fields, 'users');
+      expect(again.changed).toBe(false);
+    });
+
+    it('does not duplicate, and upgrades to radio, when a field with the same key exists under another id', () => {
       const existing = [{ id: 'fld_custom', fieldKey: 'is_active', name: 'is_active' }];
       const { fields, changed } = ensureActiveSeedField(existing, 'items');
-      expect(changed).toBe(false);
+      expect(changed).toBe(true);
       expect(fields).toHaveLength(1);
+      expect(fields[0]).toMatchObject({ id: 'fld_custom', fieldTypeName: 'radio' });
     });
 
     it('skips other modules and empty schemas', () => {
