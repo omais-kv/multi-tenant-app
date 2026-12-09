@@ -120,6 +120,7 @@ export const TenantUsersSwagger = {
             password_confirm: { type: 'string', example: 'StrongPass123!' },
             role_id: { type: 'number', example: 1 },
             job_position_id: { type: 'number', example: 2 },
+            is_active: { type: 'boolean', example: true, description: 'Active toggle. Defaults to true.' },
           },
         },
         examples: {
@@ -132,6 +133,7 @@ export const TenantUsersSwagger = {
               password_confirm: 'StrongPass123!',
               role_id: 1,
               job_position_id: 2,
+              is_active: true,
             },
           },
         },
@@ -200,6 +202,13 @@ export const TenantUsersSwagger = {
         type: Number,
         example: 1,
         description: 'Filter by role ID.',
+      }),
+      ApiQuery({
+        name: 'is_active',
+        required: false,
+        type: Boolean,
+        example: true,
+        description: 'Filter by Active toggle (true = active, false = inactive).',
       }),
       ApiQuery({
         name: 'custom',
@@ -294,6 +303,7 @@ export const TenantUsersSwagger = {
             password_confirm: { type: 'string', example: 'StrongPass123!' },
             role_id: { type: 'number', example: 1 },
             job_position_id: { type: 'number', example: 2 },
+            is_active: { type: 'boolean', example: false, description: 'Active toggle. Only changed when sent.' },
           },
         },
         examples: {

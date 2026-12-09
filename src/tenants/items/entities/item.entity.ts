@@ -42,6 +42,10 @@ export class Item {
   // @Column({ name: 'is_active', type: 'boolean', default: true })
   // isActive!: boolean;
 
+  /** Active toggle (form-builder default field `is_active`). Existing rows default to active. */
+  @Column({ name: 'is_active', type: 'boolean', default: true })
+  isActive!: boolean;
+
   @Column({ name: 'created_by', type: 'int', nullable: true })
   createdBy!: number | null;
 

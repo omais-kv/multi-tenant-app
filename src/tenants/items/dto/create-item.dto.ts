@@ -1,12 +1,25 @@
 // import { Type } from 'class-transformer';
 // import { ArrayUnique, IsArray, IsNumber, MaxLength } from 'class-validator';
-import { IsInt, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateItemDto {
   @IsOptional()
   @IsString()
   @MaxLength(150)
   item_name?: string;
+
+  @IsOptional()
+  @IsBoolean({ message: 'Active must be true or false.' })
+  is_active?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Default Reporting Group field: reporting category id (reporting_categories). Synced with the item <-> reporting category assignment. Aliases: reporting_category_id, reporting_category_ids, reportingCategoryIds. Null clears it.',
+    example: 7,
+  })
+  @IsOptional()
+  reporting_group?: number | number[] | null;
 
   @IsOptional()
   @IsInt()

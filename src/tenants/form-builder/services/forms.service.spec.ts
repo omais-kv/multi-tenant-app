@@ -138,6 +138,31 @@ describe('FormsService', () => {
     });
   });
 
+  describe('Active field backfill (existing tenants)', () => {
+    it('findOne adds the Active toggle to a legacy users schema and persists it once', async () => {
+      const r = repos();
+      const form: any = {
+        id: 1,
+        name: 'Users',
+        module: { slug: 'users' },
+        autosaveSchema: { fields: [{ id: 'fld_name', fieldKey: 'name', name: 'name', sortOrder: 1 }] },
+      };
+      r.formRepo.findOne.mockResolvedValue(form);
+      r.formRepo.save.mockImplementation(async (f: any) => f);
+
+      const result = await service.findOne(createReq(r), 1);
+
+      expect(r.formRepo.save).toHaveBeenCalledTimes(1);
+      const fields = result.data.autosaveSchema.fields;
+      expect(fields.map((f: any) => f.id)).toEqual(['fld_name', 'fld_is_active_users']);
+      expect(fields[1]).toMatchObject({ fieldTypeName: 'toggle', systemMappingKey: 'is_active', defaultValue: true });
+
+      // second load: already present -> no further save
+      r.formRepo.save.mockClear();
+      await service.findOne(createReq(r), 1);
+      expect(r.formRepo.save).not.toHaveBeenCalled();
+    });
+  });
   describe('create', () => {
     it('creates a form under a module', async () => {
       const r = repos();
