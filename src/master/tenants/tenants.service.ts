@@ -908,6 +908,10 @@ export class TenantsService {
       'edit-job-position',
       'view-job-position',
       'delete-job-position',
+      'create-department',
+      'edit-department',
+      'view-department',
+      'delete-department',
       'create-location',
       'edit-location',
       'view-location',
@@ -987,6 +991,7 @@ export class TenantsService {
       'view-item',
       'view-location',
       'view-job-position',
+      'view-department',
     ];
     const employeePermissions = permissions.filter((p) =>
       employeePermissionNames.includes(p.name),

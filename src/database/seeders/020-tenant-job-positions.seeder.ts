@@ -26,6 +26,10 @@ const ADMIN_PERMISSION_NAMES = [
   'view-job-position',
   'edit-job-position',
   'delete-job-position',
+  'create-department',
+  'view-department',
+  'edit-department',
+  'delete-department',
   'create-location',
   'view-location',
   'edit-location',
@@ -66,6 +70,7 @@ const EMPLOYEE_PERMISSION_NAMES = [
   'view-item',
   'view-location',
   'view-job-position',
+  'view-department',
 ] as const;
 
 /** Kitchen Manager: Employee base + view access for core modules + Task Review. */
@@ -75,6 +80,7 @@ const KITCHEN_MANAGER_PERMISSION_NAMES = [
   'view-vendor',
   'view-item',
   'view-job-position',
+  'view-department',
   'view-location',
   'view-reporting-group',
   'review-dc-submission',
