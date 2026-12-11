@@ -4,6 +4,7 @@ import {Role} from '../tenants/role/entities';
 import {Permission} from '../tenants/permission/entities';
 import {Product} from '../tenants/products/entities';
 import {JobPosition} from '../tenants/job-positions/entities';
+import {Department} from '../tenants/departments/entities';
 import {Location} from '../tenants/locations/entities';
 import {Vendor} from '../tenants/vendors/entities';
 import {ReportingGroup} from '../tenants/reporting-groups/entities';
@@ -80,6 +81,7 @@ export const tenantDatabaseConfig = (dbName: string): DataSourceOptions => {
       Product,
       Role,
       Permission,
+      Department,
       JobPosition,
       Location,
       Vendor,

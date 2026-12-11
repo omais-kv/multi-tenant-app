@@ -38,6 +38,10 @@ const DEFAULT_PERMISSIONS = [
   'view-job-position',
   'edit-job-position',
   'delete-job-position',
+  'create-department',
+  'view-department',
+  'edit-department',
+  'delete-department',
   'create-location',
   'view-location',
   'edit-location',
@@ -77,6 +81,7 @@ const EMPLOYEE_PERMISSION_NAMES = [
   'view-item',
   'view-location',
   'view-job-position',
+  'view-department',
 ];
 
 export class TenantSeeder implements ISeeder {

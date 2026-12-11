@@ -3,6 +3,7 @@ import {DataSource, In} from 'typeorm';
 import {JobPosition} from './entities';
 import {TenantAbstractService} from '../../common/abstract';
 import {Permission} from '../permission/entities';
+import {Department} from '../departments/entities';
 import {CreateJobPositionDto, UpdateJobPositionDto} from './dto';
 import {groupPermissionsByModule} from '../../common/utils/permission-module';
 import {PermissionSessionSyncService} from '../auth/permission-session-sync.service';
@@ -40,17 +41,55 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
         return permissions;
     }
 
-    private withGroupedPermissions<T extends {permissions?: Permission[] | null}>(
+    /** Department shown on job position responses: id, name and its Active flag. */
+    private toDepartmentSummary(department?: Department | null) {
+        if (!department) return null;
+        return {id: department.id, name: department.name, is_active: department.isActive ?? true};
+    }
+
+    /**
+     * A department can be newly assigned only while it exists and is active. Keeping the department a
+     * position already has is always allowed, even if the department was deactivated afterwards.
+     */
+    private async assertDepartmentAssignable(
+        req: any,
+        departmentId: number,
+        currentDepartmentId: number | null = null,
+    ): Promise<void> {
+        const department = await req.tenantConnection.getRepository(Department).findOne({
+            where: {id: departmentId} as any,
+        });
+        if (!department) {
+            throw new BadRequestException('The selected department does not exist.');
+        }
+        if (!department.isActive && departmentId !== currentDepartmentId) {
+            throw new BadRequestException(
+                'The selected department is inactive. Please choose an active department.',
+            );
+        }
+    }
+
+    private withGroupedPermissions<
+        T extends {permissions?: Permission[] | null; department?: Department | null},
+    >(
         jobPosition: T | null,
-    ): (Omit<T, 'permissions'> & {permissions: ReturnType<typeof groupPermissionsByModule>}) | null {
+    ):
+        | (Omit<T, 'permissions' | 'department'> & {
+              permissions: ReturnType<typeof groupPermissionsByModule>;
+              department: ReturnType<JobPositionsService['toDepartmentSummary']>;
+          })
+        | null {
         if (!jobPosition) return null;
         return {
             ...jobPosition,
+            department: this.toDepartmentSummary(jobPosition.department),
             permissions: groupPermissionsByModule(jobPosition.permissions || []),
         };
     }
 
-    private withGroupedPermissionsList<T extends {permissions?: Permission[] | null}>(
+    private withGroupedPermissionsList<
+        T extends {permissions?: Permission[] | null; department?: Department | null},
+    >(
         jobPositions: T[],
     ) {
         return jobPositions.map(
@@ -68,17 +107,23 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
                 throw new BadRequestException('A job position with this name already exists.');
             }
 
+            const departmentId = data.departmentId ?? null;
+            if (departmentId !== null) {
+                await this.assertDepartmentAssignable(req, departmentId);
+            }
+
             const permissions = await this.resolvePermissions(req, data.permissionIds || []);
             const entity = repo.create({
                 name: data.name,
                 description: data.description ?? null,
+                departmentId,
                 permissions,
             });
 
             const saved = await repo.save(entity);
             const hydrated = await repo.findOne({
                 where: {id: saved.id} as any,
-                relations: ['permissions'],
+                relations: ['permissions', 'department'],
             });
 
             return {
@@ -95,7 +140,7 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
     }
 
     async findAll(req: any): Promise<any> {
-        const result = await super.findAll(req, ['permissions']);
+        const result = await super.findAll(req, ['permissions', 'department']);
         return {
             ...result,
             data: this.withGroupedPermissionsList(result.data || []),
@@ -105,7 +150,7 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
     async paginate(
         req: any,
         page = 1,
-        relations: string[] = ['permissions'],
+        relations: string[] = ['permissions', 'department'],
         limit?: number,
     ): Promise<any> {
         const result = await super.paginate(req, page, relations, limit);
@@ -116,7 +161,7 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
     }
 
     async findOne(req: any, id: number): Promise<any> {
-        const result = await super.findOne(req, id, ['permissions']);
+        const result = await super.findOne(req, id, ['permissions', 'department']);
         return {
             ...result,
             data: this.withGroupedPermissions(result.data),
@@ -147,6 +192,14 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
                 entity.description = data.description ?? null;
             }
 
+            if (data.departmentId !== undefined) {
+                const nextDepartmentId = data.departmentId ?? null;
+                if (nextDepartmentId !== null) {
+                    await this.assertDepartmentAssignable(req, nextDepartmentId, entity.departmentId ?? null);
+                }
+                entity.departmentId = nextDepartmentId;
+            }
+
             const permissionsChanged = data.permissionIds !== undefined;
             if (permissionsChanged) {
                 entity.permissions = await this.resolvePermissions(req, data.permissionIds);
@@ -155,7 +208,7 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
             const saved = await repo.save(entity);
             const hydrated = await repo.findOne({
                 where: {id: saved.id} as any,
-                relations: ['permissions'],
+                relations: ['permissions', 'department'],
             });
 
             if (permissionsChanged) {
@@ -186,6 +239,7 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
             name?: string;
             description?: string;
             permissionId?: number;
+            departmentId?: number;
         },
     ): Promise<any> {
         try {
@@ -195,7 +249,8 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
             const name = filters?.name?.trim();
             const description = filters?.description?.trim();
             const permissionId = filters?.permissionId;
-            const hasFilters = Boolean(name || description || permissionId);
+            const departmentId = filters?.departmentId;
+            const hasFilters = Boolean(name || description || permissionId || departmentId);
 
             if (!hasFilters) {
                 return {
@@ -208,7 +263,8 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
 
             const qb = repo
                 .createQueryBuilder('jobPosition')
-                .leftJoinAndSelect('jobPosition.permissions', 'permission');
+                .leftJoinAndSelect('jobPosition.permissions', 'permission')
+                .leftJoinAndSelect('jobPosition.department', 'department');
 
             if (name) {
                 qb.andWhere('jobPosition.name ILIKE :name', {name: `%${name}%`});
@@ -222,6 +278,10 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
 
             if (permissionId) {
                 qb.andWhere('permission.id = :permissionId', {permissionId});
+            }
+
+            if (departmentId) {
+                qb.andWhere('jobPosition.departmentId = :departmentId', {departmentId});
             }
 
             const data = await qb.orderBy('jobPosition.id', 'DESC').take(take).getMany();

@@ -25,6 +25,7 @@ import {
   VendorsSeeder,
   ItemsSeeder,
   TimezoneSeeder,
+  DepartmentPermissionsSeeder,
 } from '../seeders';
 
 (async () => {
@@ -52,6 +53,7 @@ import {
     new ItemsSeeder(),
     new DataCollectionRestaurantTemplatesSeeder(),
     new ReportingCategoryPermissionsSeeder(),
+    new DepartmentPermissionsSeeder(),
   ]);
 
   const shouldReset = process.argv.includes('--reset') || process.argv.includes('reset');

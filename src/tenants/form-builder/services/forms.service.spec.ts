@@ -171,6 +171,45 @@ describe('FormsService', () => {
       expect(r.formRepo.save).not.toHaveBeenCalled();
     });
   });
+
+  describe('Department Description backfill (existing tenants)', () => {
+    it('findOne adds Description after Department Name and before Active on a legacy departments form, once', async () => {
+      const r = repos();
+      const form: any = {
+        id: 9,
+        name: 'Departments Form',
+        module: { slug: 'departments' },
+        autosaveSchema: {
+          fields: [
+            { id: 'fld_name', fieldKey: 'name', name: 'name', label: 'Department Name', systemMappingKey: 'name' },
+            { id: 'fld_is_active_departments', fieldKey: 'is_active', name: 'is_active', systemMappingKey: 'is_active' },
+          ],
+        },
+      };
+      r.formRepo.findOne.mockResolvedValue(form);
+      r.formRepo.save.mockImplementation(async (f: any) => f);
+
+      const result = await service.findOne(createReq(r), 9);
+
+      expect(r.formRepo.save).toHaveBeenCalledTimes(1);
+      const fields = result.data.autosaveSchema.fields;
+      expect(fields.map((f: any) => f.id)).toEqual(['fld_name', 'fld_description_departments', 'fld_is_active_departments']);
+      expect(fields[1]).toMatchObject({
+        label: 'Description',
+        fieldTypeName: 'textarea',
+        isRequired: false,
+        isSystemField: true,
+        systemMappingKey: 'description',
+      });
+
+      r.formRepo.save.mockClear();
+      const again = await service.findOne(createReq(r), 9);
+      expect(r.formRepo.save).not.toHaveBeenCalled();
+      expect(
+        again.data.autosaveSchema.fields.filter((f: any) => f.id === 'fld_description_departments'),
+      ).toHaveLength(1);
+    });
+  });
   describe('create', () => {
     it('creates a form under a module', async () => {
       const r = repos();

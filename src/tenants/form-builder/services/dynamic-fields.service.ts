@@ -3,6 +3,7 @@ import { In, Repository } from 'typeorm';
 import {
   ensureActiveSeedField,
   ensureReportingGroupSeedField,
+  ensureDepartmentDescriptionSeedField,
   FORM_BUILDER_MODULE_SEEDS,
 } from '../config/module-seeds';
 import { DynamicModule, EntityDynamicData, Form, FormVersion } from '../entities';
@@ -278,7 +279,8 @@ export class DynamicFieldsService {
     // Existing tenants: expose the Active toggle (is_active) even before the stored schema is
     // re-saved, so responses carry it. Persisted by FormsService when the form is loaded.
     const { fields: withActive } = ensureActiveSeedField(backfilledFields, slug);
-    const { fields } = ensureReportingGroupSeedField(withActive, slug);
+    const { fields: withReportingGroup } = ensureReportingGroupSeedField(withActive, slug);
+    const { fields } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
 
     // Pass 1: record authoritative ownership of every field's identity keys so a
     // field can never later claim another field's id/canonical/fieldKey/name via

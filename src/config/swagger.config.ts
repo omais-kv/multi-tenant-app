@@ -19,6 +19,7 @@ import {PermissionModule as TenantPermissionModule} from '../tenants/permission/
 import {JobPositionsModule as TenantJobPositionModule} from '../tenants/job-positions/job-positions.module';
 import {LocationsModule as TenantLocationsModule} from '../tenants/locations/locations.module';
 import {VendorsModule as TenantVendorsModule} from '../tenants/vendors/vendors.module';
+import {DepartmentsModule as TenantDepartmentsModule} from '../tenants/departments/departments.module';
 import {MailModule} from '../mail/mail.module';
 import { TenantMailAdminModule } from '../tenants/mail/tenant-mail-admin.module';
 import { ReportingGroupsModule as TenantReportingGroupsModule } from '../tenants/reporting-groups/reporting-groups.module';
@@ -88,6 +89,7 @@ export function setupSwagger(app: INestApplication) {
             TenantRoleModule,
             TenantPermissionModule,
             TenantJobPositionModule,
+            TenantDepartmentsModule,
             TenantLocationsModule,
             TenantVendorsModule,
             TenantReportingGroupsModule,
@@ -165,6 +167,7 @@ export function setupSwagger(app: INestApplication) {
                     'Permission Management',
                     'User Management',
                     'Job Position Management',
+                    'Department Management',
                     'Location Management',
                     'Vendor Management',
                     'Reporting Group Management',

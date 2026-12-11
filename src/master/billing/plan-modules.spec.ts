@@ -27,6 +27,8 @@ describe('plan-modules', () => {
     expect(resolveModuleFromPath('/api/modules')).toBe('form-builder');
     expect(resolveModuleFromPath('/api/forms/12')).toBe('form-builder');
     expect(resolveModuleFromPath('/api/reporting-categories')).toBe('reporting-groups');
+    expect(resolveModuleFromPath('/api/departments')).toBe('jobpositions');
+    expect(resolveModuleFromPath('/api/tenant/acme/departments/3')).toBe('jobpositions');
     expect(resolveModuleFromPath('/api/login')).toBeNull();
   });
 
