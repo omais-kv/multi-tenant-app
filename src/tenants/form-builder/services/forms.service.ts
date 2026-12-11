@@ -17,6 +17,7 @@ import {
 } from '../entities';
 import {
   ensureActiveSeedField,
+  ensureLastActiveSeedField,
   ensureReportingGroupSeedField,
   ensureDepartmentDescriptionSeedField,
   FORM_BUILDER_MODULE_SEEDS,
@@ -133,6 +134,49 @@ export class FormsService {
     }
   }
 
+  /**
+   * Ensures every seeded core module has at least one form so GET /forms
+   * (Select Module) includes newer modules like Departments on existing tenants.
+   */
+  private async ensureCoreModuleForms(req: any): Promise<void> {
+    const moduleRepo = req.tenantConnection.getRepository(DynamicModule);
+    const formRepo = req.tenantConnection.getRepository(Form);
+    const modules = await moduleRepo.find({
+      where: { slug: In(this.modulesSeed.map((item) => item.slug)) },
+    });
+    if (!modules.length) return;
+
+    const moduleIds = modules.map((module) => module.id);
+    const existingForms = await formRepo.find({
+      where: { moduleId: In(moduleIds) },
+      select: ['id', 'moduleId'],
+    });
+    const modulesWithForms = new Set(
+      existingForms.map((form) => form.moduleId).filter((id): id is number => Number.isFinite(id)),
+    );
+
+    const actor = this.getActorId(req);
+    for (const moduleEntity of modules) {
+      if (modulesWithForms.has(moduleEntity.id)) continue;
+
+      const form = await formRepo.save(
+        formRepo.create({
+          moduleId: moduleEntity.id,
+          name: `${moduleEntity.name} Form`,
+          status: FormStatus.DRAFT,
+          autosaveSchema: null,
+          createdBy: actor,
+          updatedBy: actor,
+        }),
+      );
+
+      const moduleSeed = this.moduleSeedBySlug.get(moduleEntity.slug);
+      if (moduleSeed?.defaultFields?.length) {
+        await this.bootstrapDefaultFields(req, form, moduleSeed.defaultFields);
+      }
+    }
+  }
+
   private async buildRuntimeSnapshot(req: any, formId: number): Promise<Record<string, any>> {
     const formRepo = req.tenantConnection.getRepository(Form);
     const form = await formRepo.findOne({ where: { id: formId }, relations: ['module'] });
@@ -157,7 +201,11 @@ export class FormsService {
       slug,
     );
     const { fields: withActive, changed: activeChanged } = ensureActiveSeedField(withImage, slug);
-    const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(withActive, slug);
+    const { fields: withLastActive, changed: lastActiveChanged } = ensureLastActiveSeedField(withActive, slug);
+    const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(
+      withLastActive,
+      slug,
+    );
     const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
 
     if (
@@ -165,6 +213,7 @@ export class FormsService {
       !readonlyChanged &&
       !imageChanged &&
       !activeChanged &&
+      !lastActiveChanged &&
       !reportingGroupChanged &&
       !descriptionChanged
     ) {
@@ -547,7 +596,7 @@ export class FormsService {
         // isEditable=false locks the field in form builder (cannot delete).
         // isReadonly controls fillability on create/edit forms.
         isEditable: item.isEditable ?? true,
-        isReadonly: false,
+        isReadonly: item.isReadonly ?? false,
         isSystemField: item.isSystemField ?? false,
         systemMappingKey: item.isSystemField ? (item.systemMappingKey ?? item.key) : null,
         isShow: item.isShow ?? true,
@@ -618,9 +667,18 @@ export class FormsService {
         const { fields: repairedFields, changed: repairChanged } =
           this.repairIdentityFieldsReadonly(rawFields);
         const { fields: withActive, changed: activeChanged } = ensureActiveSeedField(repairedFields, slug);
-        const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(withActive, slug);
+        const { fields: withLastActive, changed: lastActiveChanged } = ensureLastActiveSeedField(withActive, slug);
+        const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(
+          withLastActive,
+          slug,
+        );
         const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
-        const changed = repairChanged || activeChanged || reportingGroupChanged || descriptionChanged;
+        const changed =
+          repairChanged ||
+          activeChanged ||
+          lastActiveChanged ||
+          reportingGroupChanged ||
+          descriptionChanged;
         if (changed) {
           activeVersion.schemaSnapshot = {
             ...activeVersion.schemaSnapshot,
@@ -730,6 +788,9 @@ export class FormsService {
   }
 
   async findAll(req: any) {
+    await this.ensureCoreModules(req);
+    await this.ensureCoreModuleForms(req);
+
     const repo = req.tenantConnection.getRepository(Form);
     const data = (await repo.find({
       relations: ['module'],
