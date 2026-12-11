@@ -45,6 +45,7 @@ export const TenantJobPositionsSwagger = {
                 summary: 'List tenant job positions',
                 description:
                     'Returns tenant job positions with optional pagination. Each position includes its `department` ({ id, name, is_active } or null) and `departmentId`. ' +
+                    'Also includes `people_count` (users with this position) and `forms_assigned_count` (non-archived data-collection templates that assign to this position). ' +
                     'Permissions are grouped by module (same shape as create/update responses and the permissions API).',
             }),
             ApiQuery({
@@ -74,6 +75,8 @@ export const TenantJobPositionsSwagger = {
                                 description: 'Supervises day-to-day floor operations.',
                                 departmentId: 1,
                                 department: {id: 1, name: 'Kitchen', is_active: true},
+                                people_count: 3,
+                                forms_assigned_count: 2,
                                 permissions: [
                                     {
                                         module: { name: 'User' },

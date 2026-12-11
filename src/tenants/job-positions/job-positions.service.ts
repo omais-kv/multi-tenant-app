@@ -1,5 +1,5 @@
 import {BadRequestException, ConflictException, Injectable, InternalServerErrorException, NotFoundException} from '@nestjs/common';
-import {DataSource, In} from 'typeorm';
+import {DataSource, In, Not} from 'typeorm';
 import {JobPosition} from './entities';
 import {TenantAbstractService} from '../../common/abstract';
 import {Permission} from '../permission/entities';
@@ -8,8 +8,13 @@ import {CreateJobPositionDto, UpdateJobPositionDto} from './dto';
 import {groupPermissionsByModule} from '../../common/utils/permission-module';
 import {PermissionSessionSyncService} from '../auth/permission-session-sync.service';
 import {User} from '../users/entities';
-import {DataCollectionAssignment, DataCollectionTemplate} from '../data-collection/entities';
+import {
+    DataCollectionAssignment,
+    DataCollectionTemplate,
+    TemplateStatus,
+} from '../data-collection/entities';
 import {templateSchemaContainsReference} from '../../common/utils/template-reference.util';
+import {parseExclusiveAssignReportTargets} from '../data-collection/utils/assignment-completion.util';
 
 @Injectable()
 export class JobPositionsService extends TenantAbstractService<JobPosition> {
@@ -26,6 +31,80 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
             select: ['id'],
         });
         return users.map((user: User) => user.id);
+    }
+
+    /** Users currently assigned to each job position (listing "People" column). */
+    private async countPeopleByJobPosition(
+        req: any,
+        jobPositionIds: number[],
+    ): Promise<Map<number, number>> {
+        const counts = new Map<number, number>();
+        if (!jobPositionIds.length) return counts;
+
+        const rows = await req.tenantConnection
+            .getRepository(User)
+            .createQueryBuilder('user')
+            .innerJoin('user.jobPosition', 'jobPosition')
+            .select('jobPosition.id', 'jobPositionId')
+            .addSelect('COUNT(*)', 'count')
+            .where('jobPosition.id IN (:...jobPositionIds)', {jobPositionIds})
+            .groupBy('jobPosition.id')
+            .getRawMany();
+
+        for (const row of rows) {
+            counts.set(Number(row.jobPositionId), Number(row.count));
+        }
+        return counts;
+    }
+
+    /**
+     * Distinct data-collection templates that assign work to each job position
+     * (`schema.assign.jobPosition`). Archived templates are excluded.
+     */
+    private async countFormsAssignedByJobPosition(
+        req: any,
+        jobPositionIds: number[],
+    ): Promise<Map<number, number>> {
+        const counts = new Map<number, number>();
+        if (!jobPositionIds.length) return counts;
+
+        const idSet = new Set(jobPositionIds);
+        for (const id of jobPositionIds) counts.set(id, 0);
+
+        const templates = await req.tenantConnection.getRepository(DataCollectionTemplate).find({
+            where: {status: Not(TemplateStatus.ARCHIVED)} as any,
+            select: ['id', 'schema'],
+        });
+
+        for (const template of templates) {
+            const assign = parseExclusiveAssignReportTargets(template.schema?.assign);
+            if (!assign.hasJobPositions) continue;
+            const seen = new Set<number>();
+            for (const jobPositionId of assign.jobPosition) {
+                if (!idSet.has(jobPositionId) || seen.has(jobPositionId)) continue;
+                seen.add(jobPositionId);
+                counts.set(jobPositionId, (counts.get(jobPositionId) || 0) + 1);
+            }
+        }
+
+        return counts;
+    }
+
+    private async withListingCounts<T extends {id: number}>(
+        req: any,
+        jobPositions: T[],
+    ): Promise<Array<T & {people_count: number; forms_assigned_count: number}>> {
+        const ids = jobPositions.map((jobPosition) => jobPosition.id);
+        const [peopleCounts, formsCounts] = await Promise.all([
+            this.countPeopleByJobPosition(req, ids),
+            this.countFormsAssignedByJobPosition(req, ids),
+        ]);
+
+        return jobPositions.map((jobPosition) => ({
+            ...jobPosition,
+            people_count: peopleCounts.get(jobPosition.id) || 0,
+            forms_assigned_count: formsCounts.get(jobPosition.id) || 0,
+        }));
     }
 
     private async resolvePermissions(req: any, permissionIds: number[] = []): Promise<Permission[]> {
@@ -70,11 +149,12 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
     }
 
     private withGroupedPermissions<
-        T extends {permissions?: Permission[] | null; department?: Department | null},
+        T extends {id: number; permissions?: Permission[] | null; department?: Department | null},
     >(
         jobPosition: T | null,
     ):
         | (Omit<T, 'permissions' | 'department'> & {
+              id: number;
               permissions: ReturnType<typeof groupPermissionsByModule>;
               department: ReturnType<JobPositionsService['toDepartmentSummary']>;
           })
@@ -88,7 +168,7 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
     }
 
     private withGroupedPermissionsList<
-        T extends {permissions?: Permission[] | null; department?: Department | null},
+        T extends {id: number; permissions?: Permission[] | null; department?: Department | null},
     >(
         jobPositions: T[],
     ) {
@@ -126,11 +206,14 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
                 relations: ['permissions', 'department'],
             });
 
+            const grouped = this.withGroupedPermissions(hydrated);
+            const [withCounts] = grouped ? await this.withListingCounts(req, [grouped]) : [null];
+
             return {
                 success: true,
                 message: 'Record created successfully',
                 tenant: req.tenantConnection.options.database,
-                data: this.withGroupedPermissions(hydrated),
+                data: withCounts,
             };
         } catch (error) {
             if (error instanceof BadRequestException) throw error;
@@ -141,9 +224,10 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
 
     async findAll(req: any): Promise<any> {
         const result = await super.findAll(req, ['permissions', 'department']);
+        const grouped = this.withGroupedPermissionsList(result.data || []);
         return {
             ...result,
-            data: this.withGroupedPermissionsList(result.data || []),
+            data: await this.withListingCounts(req, grouped),
         };
     }
 
@@ -154,17 +238,23 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
         limit?: number,
     ): Promise<any> {
         const result = await super.paginate(req, page, relations, limit);
+        const grouped = this.withGroupedPermissionsList(result.data || []);
         return {
             ...result,
-            data: this.withGroupedPermissionsList(result.data || []),
+            data: await this.withListingCounts(req, grouped),
         };
     }
 
     async findOne(req: any, id: number): Promise<any> {
         const result = await super.findOne(req, id, ['permissions', 'department']);
+        const grouped = this.withGroupedPermissions(result.data);
+        if (!grouped) {
+            return {...result, data: grouped};
+        }
+        const [withCounts] = await this.withListingCounts(req, [grouped]);
         return {
             ...result,
-            data: this.withGroupedPermissions(result.data),
+            data: withCounts,
         };
     }
 
@@ -219,11 +309,14 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
                 });
             }
 
+            const grouped = this.withGroupedPermissions(hydrated);
+            const [withCounts] = grouped ? await this.withListingCounts(req, [grouped]) : [null];
+
             return {
                 success: true,
                 message: 'Record updated successfully',
                 tenant: req.tenantConnection.options.database,
-                data: this.withGroupedPermissions(hydrated),
+                data: withCounts,
             };
         } catch (error) {
             if (error instanceof BadRequestException || error instanceof NotFoundException) throw error;
@@ -285,12 +378,13 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
             }
 
             const data = await qb.orderBy('jobPosition.id', 'DESC').take(take).getMany();
+            const grouped = this.withGroupedPermissionsList(data);
 
             return {
                 success: true,
                 tenant: req.tenantConnection.options.database,
                 count: data.length,
-                data: this.withGroupedPermissionsList(data),
+                data: await this.withListingCounts(req, grouped),
             };
         } catch (error) {
             console.error('Tenant job position search failed:', error);

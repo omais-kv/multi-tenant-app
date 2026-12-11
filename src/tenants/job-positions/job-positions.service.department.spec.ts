@@ -1,7 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { Department } from '../departments/entities';
+import { DataCollectionTemplate } from '../data-collection/entities';
 import { PermissionSessionSyncService } from '../auth/permission-session-sync.service';
+import { User } from '../users/entities';
 import { JobPosition } from './entities';
 import { JobPositionsService } from './job-positions.service';
 
@@ -20,13 +22,32 @@ describe('JobPositionsService department link', () => {
   const kitchen = { id: 1, name: 'Kitchen', isActive: true, createdBy: 1, updatedBy: 1 };
   const closed = { id: 2, name: 'Closed Dept', isActive: false };
 
+  function emptyPeopleCountQb() {
+    return {
+      innerJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      groupBy: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([]),
+    };
+  }
+
   function buildReq(jobPositionRepo: any, departments: any[]) {
     const departmentRepo = {
       findOne: jest.fn().mockImplementation(async ({ where }: any) => departments.find((d) => d.id === where.id) ?? null),
     };
+    const userRepo = {
+      createQueryBuilder: jest.fn().mockReturnValue(emptyPeopleCountQb()),
+    };
+    const templateRepo = {
+      find: jest.fn().mockResolvedValue([]),
+    };
     const repos = new Map<any, any>([
       [JobPosition, jobPositionRepo],
       [Department, departmentRepo],
+      [User, userRepo],
+      [DataCollectionTemplate, templateRepo],
     ]);
     return {
       tenantConnection: {
@@ -66,6 +87,8 @@ describe('JobPositionsService department link', () => {
       );
       expect(result.data.departmentId).toBe(1);
       expect(result.data.department).toEqual({ id: 1, name: 'Kitchen', is_active: true });
+      expect(result.data.people_count).toBe(0);
+      expect(result.data.forms_assigned_count).toBe(0);
     });
 
     it('works without a department (stays null)', async () => {
@@ -181,15 +204,57 @@ describe('JobPositionsService department link', () => {
       const jobPositionRepo = { createQueryBuilder: jest.fn().mockReturnValue(qb) };
       jest.spyOn(service as any, 'getRepo').mockReturnValue(jobPositionRepo);
 
-      const result = await service.search(
-        { tenantConnection: { options: { database: 'tenant_brian' } } } as any,
-        15,
-        { departmentId: 1 },
-      );
+      const result = await service.search(buildReq(jobPositionRepo, [kitchen]), 15, { departmentId: 1 });
 
       expect(qb.leftJoinAndSelect).toHaveBeenCalledWith('jobPosition.department', 'department');
       expect(qb.andWhere).toHaveBeenCalledWith('jobPosition.departmentId = :departmentId', { departmentId: 1 });
       expect(result.data[0].department).toEqual({ id: 1, name: 'Kitchen', is_active: true });
+      expect(result.data[0].people_count).toBe(0);
+      expect(result.data[0].forms_assigned_count).toBe(0);
+    });
+  });
+
+  describe('listing counts', () => {
+    it('attaches people_count and forms_assigned_count on search results', async () => {
+      const qb: any = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([
+          { id: 10, name: 'Chef', departmentId: 1, department: kitchen, permissions: [] },
+          { id: 11, name: 'Helper', departmentId: null, department: null, permissions: [] },
+        ]),
+      };
+      const jobPositionRepo = { createQueryBuilder: jest.fn().mockReturnValue(qb) };
+      jest.spyOn(service as any, 'getRepo').mockReturnValue(jobPositionRepo);
+
+      const peopleQb = emptyPeopleCountQb();
+      peopleQb.getRawMany.mockResolvedValue([{ jobPositionId: 10, count: '2' }]);
+      const userRepo = { createQueryBuilder: jest.fn().mockReturnValue(peopleQb) };
+      const templateRepo = {
+        find: jest.fn().mockResolvedValue([
+          { id: 1, schema: { assign: { jobPosition: [10] } } },
+          { id: 2, schema: { assign: { jobPosition: [10, 11] } } },
+          { id: 3, schema: { assign: { users: [1], jobPosition: null } } },
+        ]),
+      };
+
+      const req = {
+        tenantConnection: {
+          options: { database: 'tenant_brian' },
+          getRepository: (entity: any) => {
+            if (entity === User) return userRepo;
+            if (entity === DataCollectionTemplate) return templateRepo;
+            return jobPositionRepo;
+          },
+        },
+      } as any;
+
+      const result = await service.search(req, 15, { name: 'Chef' });
+
+      expect(result.data[0]).toMatchObject({ id: 10, people_count: 2, forms_assigned_count: 2 });
+      expect(result.data[1]).toMatchObject({ id: 11, people_count: 0, forms_assigned_count: 1 });
     });
   });
 });
