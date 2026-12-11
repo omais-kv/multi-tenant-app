@@ -70,6 +70,8 @@ export function resolveModuleFromPath(path: string): PlanModuleKey | null {
   if (stripped.startsWith('/api/reporting-groups')) return 'reporting-groups';
   if (stripped.startsWith('/api/reporting-categories')) return 'reporting-groups';
   if (stripped.startsWith('/api/jobpositions')) return 'jobpositions';
+  // Departments are linked to job positions and share their plan module.
+  if (stripped.startsWith('/api/departments')) return 'jobpositions';
   if (stripped.startsWith('/api/locations')) return 'locations';
   if (stripped.startsWith('/api/vendors')) return 'vendors';
   if (stripped.startsWith('/api/items') || stripped.startsWith('/api/products')) return 'items';

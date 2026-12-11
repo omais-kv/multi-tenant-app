@@ -65,11 +65,11 @@ function generateFieldId(): string {
   return `fld_${timestamp}_${randomString}`;
 }
 
-/** Field key, DB column and payload key of the Active toggle on users, items and vendors. */
+/** Field key, DB column and payload key of the Active field on users, items, vendors and departments. */
 export const ACTIVE_FIELD_KEY = 'is_active';
 
 /** Modules whose default form includes the Active toggle (their tables have an `is_active` column). */
-export const ACTIVE_FIELD_MODULE_SLUGS: readonly string[] = ['users', 'items', 'vendors'];
+export const ACTIVE_FIELD_MODULE_SLUGS: readonly string[] = ['users', 'items', 'vendors', 'departments'];
 
 /**
  * Stable, per-module field id (unlike the generated ids above) so the Active field can be
@@ -337,6 +337,100 @@ export function ensureReportingGroupSeedField(
   }
 
   next.splice(insertAt, 0, reportingGroupField);
+  return { fields: next, changed: true };
+}
+
+/**
+ * Departments default field "Description": optional textarea mapped to the `description` text column,
+ * placed right after Department Name and before Active.
+ */
+export const DEPARTMENT_DESCRIPTION_FIELD_KEY = 'description';
+export const DEPARTMENT_DESCRIPTION_FIELD_ID = 'fld_description_departments';
+
+function buildDepartmentDescriptionSchemaField(): Record<string, unknown> {
+  return {
+    id: DEPARTMENT_DESCRIPTION_FIELD_ID,
+    fieldKey: DEPARTMENT_DESCRIPTION_FIELD_KEY,
+    label: 'Description',
+    name: DEPARTMENT_DESCRIPTION_FIELD_KEY,
+    fieldTypeName: 'textarea',
+    placeholder: 'Enter Description',
+    helpText: null,
+    isRequired: false,
+    isEditable: true,
+    isUnique: false,
+    isReadonly: false,
+    isSystemField: true,
+    systemMappingKey: DEPARTMENT_DESCRIPTION_FIELD_KEY,
+    isShow: true,
+  };
+}
+
+function isDepartmentNameField(field: any): boolean {
+  return (
+    fieldIdentityValues(field).includes('name') ||
+    String(field?.label || '').trim().toLowerCase() === 'department name'
+  );
+}
+
+function isDepartmentDescriptionField(field: any): boolean {
+  if (!field || typeof field !== 'object') return false;
+  return (
+    String(field.id || '').trim() === DEPARTMENT_DESCRIPTION_FIELD_ID ||
+    fieldIdentityValues(field).includes(DEPARTMENT_DESCRIPTION_FIELD_KEY)
+  );
+}
+
+/**
+ * Adds the Description textarea to an existing Departments form schema when it is missing
+ * (existing tenants). Inserted right after Department Name; if there is no name field, just
+ * before the Active field, otherwise appended. If Description already exists it is left as is,
+ * unless it sits directly before Department Name, in which case it is moved right after it.
+ * Empty schemas are left alone. Idempotent.
+ */
+export function ensureDepartmentDescriptionSeedField(
+  fields: any[],
+  moduleSlug: string,
+): { fields: any[]; changed: boolean } {
+  if (moduleSlug !== 'departments' || !Array.isArray(fields) || !fields.length) {
+    return { fields, changed: false };
+  }
+
+  const existingIndex = fields.findIndex((field) => isDepartmentDescriptionField(field));
+  if (existingIndex >= 0) {
+    const nameIndex = fields.findIndex((field) => isDepartmentNameField(field));
+    if (nameIndex >= 0 && existingIndex === nameIndex - 1) {
+      const moved = [...fields];
+      const [description] = moved.splice(existingIndex, 1);
+      moved.splice(nameIndex, 0, description);
+      return { fields: moved, changed: true };
+    }
+    return { fields, changed: false };
+  }
+
+  const next = [...fields];
+  const nameIndex = next.findIndex((field) => isDepartmentNameField(field));
+  const activeIndex = next.findIndex(
+    (field) =>
+      String(field?.id || '').trim() === 'fld_is_active_departments' ||
+      fieldIdentityValues(field).includes(ACTIVE_FIELD_KEY),
+  );
+
+  let insertAt = next.length;
+  if (nameIndex >= 0) {
+    insertAt = nameIndex + 1;
+  } else if (activeIndex >= 0) {
+    insertAt = activeIndex;
+  }
+
+  const anchor = next[insertAt - 1] ?? next[insertAt];
+  const descriptionField: Record<string, unknown> = buildDepartmentDescriptionSchemaField();
+  if (anchor && typeof anchor === 'object') {
+    if ('sortOrder' in anchor) descriptionField.sortOrder = insertAt;
+    if ('order' in anchor) descriptionField.order = insertAt;
+  }
+
+  next.splice(insertAt, 0, descriptionField);
   return { fields: next, changed: true };
 }
 
@@ -786,6 +880,39 @@ const vendorDefaultFields: readonly FormBuilderFieldSeed[] = [
   buildActiveFieldSeed('vendors'),
 ];
 
+/**
+ * Departments default form: Department Name (required, mapped to the `name` column) and Active
+ * (radio, default Yes, mapped to `is_active`). Job Positions link to a department through their own
+ * `department_id` column, so the Job Position page offers a Department select fed by the departments API.
+ */
+const departmentDefaultFields: readonly FormBuilderFieldSeed[] = [
+  {
+    id: generateFieldId(),
+    key: 'name',
+    label: 'Department Name',
+    name: 'name',
+    type: 'text',
+    isRequired: true,
+    isEditable: true,
+    isSystemField: true,
+    systemMappingKey: 'name',
+    placeholder: 'Enter Department Name',
+  },
+  {
+    id: DEPARTMENT_DESCRIPTION_FIELD_ID,
+    key: DEPARTMENT_DESCRIPTION_FIELD_KEY,
+    label: 'Description',
+    name: DEPARTMENT_DESCRIPTION_FIELD_KEY,
+    type: 'textarea',
+    isRequired: false,
+    isEditable: true,
+    isSystemField: true,
+    systemMappingKey: DEPARTMENT_DESCRIPTION_FIELD_KEY,
+    placeholder: 'Enter Description',
+  },
+  buildActiveFieldSeed('departments'),
+];
+
 const locationDefaultFields: readonly FormBuilderFieldSeed[] = [
   {
     id: generateFieldId(),
@@ -911,6 +1038,7 @@ export const FORM_BUILDER_MODULE_SEEDS: readonly FormBuilderModuleSeed[] = [
   { slug: 'users', name: 'Users', type: 'dynamic', defaultFields: userDefaultFields },
   { slug: 'items', name: 'Items', type: 'dynamic', defaultFields: itemsDefaultFields },
   { slug: 'vendors', name: 'Vendors', type: 'dynamic', defaultFields: vendorDefaultFields },
+  { slug: 'departments', name: 'Departments', type: 'dynamic', defaultFields: departmentDefaultFields },
   { slug: 'jobpositions', name: 'Job Positions', type: 'static' },
   { slug: 'locations', name: 'Locations', type: 'static' },
   { slug: 'reporting-groups', name: 'Reporting Groups', type: 'static' },

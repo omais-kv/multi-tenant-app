@@ -18,6 +18,7 @@ import {
 import {
   ensureActiveSeedField,
   ensureReportingGroupSeedField,
+  ensureDepartmentDescriptionSeedField,
   FORM_BUILDER_MODULE_SEEDS,
   FormBuilderFieldSeed,
   FormBuilderModuleType,
@@ -156,9 +157,19 @@ export class FormsService {
       slug,
     );
     const { fields: withActive, changed: activeChanged } = ensureActiveSeedField(withImage, slug);
-    const { fields, changed: reportingGroupChanged } = ensureReportingGroupSeedField(withActive, slug);
+    const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(withActive, slug);
+    const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
 
-    if (!idsChanged && !readonlyChanged && !imageChanged && !activeChanged && !reportingGroupChanged) return form;
+    if (
+      !idsChanged &&
+      !readonlyChanged &&
+      !imageChanged &&
+      !activeChanged &&
+      !reportingGroupChanged &&
+      !descriptionChanged
+    ) {
+      return form;
+    }
 
     form.autosaveSchema = { ...(form.autosaveSchema || {}), fields };
     return formRepo.save(form);
@@ -607,8 +618,9 @@ export class FormsService {
         const { fields: repairedFields, changed: repairChanged } =
           this.repairIdentityFieldsReadonly(rawFields);
         const { fields: withActive, changed: activeChanged } = ensureActiveSeedField(repairedFields, slug);
-        const { fields, changed: reportingGroupChanged } = ensureReportingGroupSeedField(withActive, slug);
-        const changed = repairChanged || activeChanged || reportingGroupChanged;
+        const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(withActive, slug);
+        const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
+        const changed = repairChanged || activeChanged || reportingGroupChanged || descriptionChanged;
         if (changed) {
           activeVersion.schemaSnapshot = {
             ...activeVersion.schemaSnapshot,

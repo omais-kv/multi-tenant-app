@@ -8,21 +8,6 @@ export class PermissionSeeder implements ISeeder {
 
   async run() {
     const repo = MasterDataSource.getRepository(Permission);
-    const existing = await repo.count();
-    if (existing > 0) {
-      const missingModule = await repo
-        .createQueryBuilder('permission')
-        .where('permission.module IS NULL')
-        .getMany();
-      if (missingModule.length) {
-        for (const permission of missingModule) {
-          permission.module = resolvePermissionModuleName(permission.name);
-        }
-        await repo.save(missingModule);
-        console.log(`✅ Backfilled module on ${missingModule.length} permissions.`);
-      }
-      return;
-    }
 
     const modules = [
       {
@@ -48,6 +33,11 @@ export class PermissionSeeder implements ISeeder {
       {
         module: 'jobpositions',
         permissionModule: 'job-position',
+        actions: ['create', 'view', 'edit', 'delete'],
+      },
+      {
+        module: 'departments',
+        permissionModule: 'department',
         actions: ['create', 'view', 'edit', 'delete'],
       },
       {
@@ -79,8 +69,31 @@ export class PermissionSeeder implements ISeeder {
       })),
     );
 
-    await repo.save(allPermissions);
+    const existing = await repo.count();
+    if (existing === 0) {
+      await repo.save(allPermissions);
+      console.log(`✅ Seeded ${allPermissions.length} permissions.`);
+      return;
+    }
 
-    console.log(`✅ Seeded ${allPermissions.length} permissions.`);
+    let inserted = 0;
+    for (const permissionSeed of allPermissions) {
+      let permission = await repo.findOne({ where: { name: permissionSeed.name } });
+      if (!permission) {
+        await repo.save(repo.create(permissionSeed));
+        inserted += 1;
+        continue;
+      }
+      if (!permission.module) {
+        permission.module = permissionSeed.module || resolvePermissionModuleName(permission.name);
+        await repo.save(permission);
+      }
+    }
+
+    if (inserted > 0) {
+      console.log(`✅ Inserted ${inserted} missing permission(s).`);
+    } else {
+      console.log('ℹ️  Permissions already up to date.');
+    }
   }
 }

@@ -13,6 +13,7 @@ export type GroupedPermissionModule = {
 const MODULE_DISPLAY_NAMES: Record<string, string> = {
   users: 'User',
   jobpositions: 'Job Position',
+  departments: 'Department',
   locations: 'Location',
   items: 'Item',
   vendors: 'Vendor',
@@ -33,6 +34,7 @@ const MODULE_DISPLAY_NAMES: Record<string, string> = {
 const MODULE_ORDER: readonly string[] = [
   'users',
   'jobpositions',
+  'departments',
   'locations',
   'vendors',
   'items',
@@ -103,6 +105,7 @@ export function resolvePermissionModuleName(permissionName: string): string {
     return 'reporting-groups';
   }
   if (name.endsWith('-job-position')) return 'jobpositions';
+  if (name.endsWith('-department')) return 'departments';
   if (name.endsWith('-permission')) return 'roles';
   if (name.endsWith('-role')) return 'roles';
   if (name.endsWith('-user')) return 'users';

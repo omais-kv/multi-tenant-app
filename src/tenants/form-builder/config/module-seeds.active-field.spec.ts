@@ -9,7 +9,7 @@ import {
 import { DynamicFieldsService } from '../services/dynamic-fields.service';
 
 describe('Active (is_active) default field', () => {
-  it('is seeded as a system radio Yes/No (default Yes) in users, items and vendors', () => {
+  it('is seeded as a system radio Yes/No (default Yes) in users, items, vendors and departments', () => {
     for (const slug of ACTIVE_FIELD_MODULE_SLUGS) {
       const seed = FORM_BUILDER_MODULE_SEEDS.find((m) => m.slug === slug);
       const active = (seed?.defaultFields || []).filter((f: any) => f.key === ACTIVE_FIELD_KEY || f.name === ACTIVE_FIELD_KEY);
@@ -21,7 +21,7 @@ describe('Active (is_active) default field', () => {
       ]);
       expect(toggleFieldSchemaExtras(active[0] as any)).toEqual({ defaultValue: true });
     }
-    expect([...ACTIVE_FIELD_MODULE_SLUGS].sort()).toEqual(['items', 'users', 'vendors']);
+    expect([...ACTIVE_FIELD_MODULE_SLUGS].sort()).toEqual(['departments', 'items', 'users', 'vendors']);
   });
 
   it('toggleFieldSchemaExtras only applies to the Active radio field', () => {
