@@ -82,9 +82,28 @@ describe('FormsService', () => {
   });
 
   describe('findAll', () => {
+    function mockSeededModulesPresent(r: ReturnType<typeof repos>) {
+      r.moduleRepo.find.mockResolvedValue(
+        FORM_BUILDER_MODULE_SEEDS.map((seed, index) => ({
+          id: index + 1,
+          slug: seed.slug,
+          name: seed.name,
+          isActive: true,
+        })),
+      );
+    }
+
     it('returns all forms', async () => {
       const r = repos();
-      r.formRepo.find.mockResolvedValue([{ id: 1, name: 'Form 1' }]);
+      mockSeededModulesPresent(r);
+      r.formRepo.find
+        .mockResolvedValueOnce(
+          FORM_BUILDER_MODULE_SEEDS.map((_seed, index) => ({
+            id: index + 1,
+            moduleId: index + 1,
+          })),
+        )
+        .mockResolvedValueOnce([{ id: 1, name: 'Form 1' }]);
       const req = createReq(r);
 
       const result = await service.findAll(req);
@@ -92,7 +111,7 @@ describe('FormsService', () => {
       expect(result.success).toBe(true);
       expect(result.count).toBe(1);
       expect(result.data[0].type).toBe('static');
-      expect(r.formRepo.find).toHaveBeenCalledWith({
+      expect(r.formRepo.find).toHaveBeenLastCalledWith({
         relations: ['module'],
         order: { createdAt: 'DESC' },
       });
@@ -100,11 +119,19 @@ describe('FormsService', () => {
 
     it('marks form-builder modules as dynamic and lookup modules as static', async () => {
       const r = repos();
-      r.formRepo.find.mockResolvedValue([
-        { id: 3, name: 'Vendors Form', module: { slug: 'vendors' } },
-        { id: 7, name: 'Countries Form', module: { slug: 'countries' } },
-        { id: 9, name: 'Cities Form', module: { slug: 'cities' } },
-      ]);
+      mockSeededModulesPresent(r);
+      r.formRepo.find
+        .mockResolvedValueOnce(
+          FORM_BUILDER_MODULE_SEEDS.map((_seed, index) => ({
+            id: index + 1,
+            moduleId: index + 1,
+          })),
+        )
+        .mockResolvedValueOnce([
+          { id: 3, name: 'Vendors Form', module: { slug: 'vendors' } },
+          { id: 7, name: 'Countries Form', module: { slug: 'countries' } },
+          { id: 9, name: 'Cities Form', module: { slug: 'cities' } },
+        ]);
       const req = createReq(r);
 
       const result = await service.findAll(req);
@@ -114,6 +141,45 @@ describe('FormsService', () => {
         { slug: 'countries', type: 'static' },
         { slug: 'cities', type: 'static' },
       ]);
+    });
+
+    it('backfills a missing Departments form for existing tenants', async () => {
+      const r = repos();
+      const departmentsSeed = FORM_BUILDER_MODULE_SEEDS.find((seed) => seed.slug === 'departments')!;
+      const modules = FORM_BUILDER_MODULE_SEEDS.map((seed, index) => ({
+        id: index + 1,
+        slug: seed.slug,
+        name: seed.name,
+        isActive: true,
+      }));
+      const departmentsModule = modules.find((module) => module.slug === 'departments')!;
+      const modulesWithForms = modules.filter((module) => module.slug !== 'departments');
+
+      r.moduleRepo.find.mockResolvedValue(modules);
+      r.formRepo.find
+        .mockResolvedValueOnce(modulesWithForms.map((module) => ({ id: module.id * 10, moduleId: module.id })))
+        .mockResolvedValueOnce([
+          {
+            id: 99,
+            name: 'Departments Form',
+            module: { slug: 'departments', name: 'Departments', isActive: true },
+          },
+        ]);
+      r.formRepo.save.mockImplementation(async (e: any) => ({ id: 99, ...e }));
+
+      const result = await service.findAll(createReq(r));
+
+      expect(r.formRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          moduleId: departmentsModule.id,
+          name: 'Departments Form',
+          status: FormStatus.DRAFT,
+        }),
+      );
+      expect(r.formRepo.save).toHaveBeenCalled();
+      expect(departmentsSeed.defaultFields?.length).toBeGreaterThan(0);
+      expect(result.data.some((form: any) => form.module?.slug === 'departments')).toBe(true);
+      expect(result.data.find((form: any) => form.module?.slug === 'departments').type).toBe('dynamic');
     });
   });
 
@@ -169,6 +235,38 @@ describe('FormsService', () => {
       r.formRepo.save.mockClear();
       await service.findOne(createReq(r), 1);
       expect(r.formRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('findOne strips a previously seeded Last active field from users schemas', async () => {
+      const r = repos();
+      const form: any = {
+        id: 1,
+        name: 'Users',
+        module: { slug: 'users' },
+        autosaveSchema: {
+          fields: [
+            { id: 'fld_name', fieldKey: 'name', name: 'name', sortOrder: 0 },
+            {
+              id: 'fld_last_active_users',
+              fieldKey: 'last_active',
+              name: 'last_active',
+              label: 'Last active',
+              sortOrder: 1,
+            },
+            { id: 'fld_is_active_users', fieldKey: 'is_active', name: 'is_active', sortOrder: 2 },
+          ],
+        },
+      };
+      r.formRepo.findOne.mockResolvedValue(form);
+      r.formRepo.save.mockImplementation(async (f: any) => f);
+
+      const result = await service.findOne(createReq(r), 1);
+
+      expect(r.formRepo.save).toHaveBeenCalledTimes(1);
+      expect(result.data.autosaveSchema.fields.map((f: any) => f.id)).toEqual([
+        'fld_name',
+        'fld_is_active_users',
+      ]);
     });
   });
 
