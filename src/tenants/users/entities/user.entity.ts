@@ -73,6 +73,10 @@ export class User {
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean;
 
+  /** Last successful auth activity (login / token refresh). Null until first login after this column existed. */
+  @Column({ name: 'last_active_at', type: 'timestamptz', nullable: true })
+  lastActiveAt: Date | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

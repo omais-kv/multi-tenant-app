@@ -236,6 +236,38 @@ describe('FormsService', () => {
       await service.findOne(createReq(r), 1);
       expect(r.formRepo.save).not.toHaveBeenCalled();
     });
+
+    it('findOne strips a previously seeded Last active field from users schemas', async () => {
+      const r = repos();
+      const form: any = {
+        id: 1,
+        name: 'Users',
+        module: { slug: 'users' },
+        autosaveSchema: {
+          fields: [
+            { id: 'fld_name', fieldKey: 'name', name: 'name', sortOrder: 0 },
+            {
+              id: 'fld_last_active_users',
+              fieldKey: 'last_active',
+              name: 'last_active',
+              label: 'Last active',
+              sortOrder: 1,
+            },
+            { id: 'fld_is_active_users', fieldKey: 'is_active', name: 'is_active', sortOrder: 2 },
+          ],
+        },
+      };
+      r.formRepo.findOne.mockResolvedValue(form);
+      r.formRepo.save.mockImplementation(async (f: any) => f);
+
+      const result = await service.findOne(createReq(r), 1);
+
+      expect(r.formRepo.save).toHaveBeenCalledTimes(1);
+      expect(result.data.autosaveSchema.fields.map((f: any) => f.id)).toEqual([
+        'fld_name',
+        'fld_is_active_users',
+      ]);
+    });
   });
 
   describe('Department Description backfill (existing tenants)', () => {

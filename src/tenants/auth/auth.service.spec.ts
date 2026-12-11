@@ -53,6 +53,7 @@ describe('TenantAuthService', () => {
     const userRepo = {
       findOne: jest.fn().mockResolvedValue(user),
       save: jest.fn().mockImplementation(async (entity: any) => entity),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
     };
     const jobPositionRepo = {
       findOne: jest.fn().mockImplementation(async ({ where }: any) => {

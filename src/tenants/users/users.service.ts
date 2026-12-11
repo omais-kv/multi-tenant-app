@@ -26,7 +26,7 @@ import {
 import { PermissionSessionSyncService } from '../auth/permission-session-sync.service';
 import { Tenant } from '../../master/tenants/entities';
 import { TenantsService } from '../../master/tenants/tenants.service';
-import { isValidIanaTimeZone } from '../../common/utils/timezone.util';
+import { formatLastActiveLabel, isValidIanaTimeZone } from '../../common/utils/timezone.util';
 import { DataCollectionAssignment, DataCollectionTemplate } from '../data-collection/entities';
 import { templateSchemaContainsReference } from '../../common/utils/template-reference.util';
 
@@ -59,11 +59,21 @@ export class UsersService extends TenantAbstractService<User> {
     'phone_number',
     'is_system',
     'is_active',
+    'last_active',
+    'last_active_at',
     'created_at',
     'updated_at',
   ]);
 
-  private readonly ignoredPayloadKeys = new Set(['password_confirm', 'createdBy', 'updatedBy']);
+  private readonly ignoredPayloadKeys = new Set([
+    'password_confirm',
+    'createdBy',
+    'updatedBy',
+    'last_active',
+    'last_active_at',
+    'lastActive',
+    'lastActiveAt',
+  ]);
 
   private readonly relationFieldAliases: Record<string, string> = {
     role: 'role_id',
@@ -316,7 +326,9 @@ export class UsersService extends TenantAbstractService<User> {
     user: User,
     dynamicData: Record<string, any> = {},
     context: DynamicSchemaContext,
+    timeZone?: string | null,
   ): Record<string, any> {
+    const lastActive = formatLastActiveLabel(user.lastActiveAt, timeZone);
     return this.dynamicFields.buildResponse(
       context,
       {
@@ -328,6 +340,7 @@ export class UsersService extends TenantAbstractService<User> {
         job_position_id: user.jobPosition?.id ?? null,
         phone_number: user.phoneNumber ?? null,
         is_active: user.isActive ?? true,
+        last_active: lastActive,
       },
       dynamicData,
       {
@@ -335,6 +348,9 @@ export class UsersService extends TenantAbstractService<User> {
         // Flat flag so dropdown/lookup consumers can hide inactive records client-side.
         is_active: user.isActive ?? true,
         is_system: user.isSystem,
+        // Display label in workspace timezone, e.g. "Last active today, 10:20 PM".
+        last_active: lastActive,
+        last_active_at: user.lastActiveAt ?? null,
         created_at: user.createdAt,
         updated_at: user.updatedAt,
         job_position: user.jobPosition
@@ -431,6 +447,7 @@ export class UsersService extends TenantAbstractService<User> {
       const repo = this.getRepo(req);
       const data = await repo.find({ where: { isSystem: Not(true) } as any, relations });
       const context = await this.getUsersSchemaContext(req);
+      const timeZone = await this.resolveWorkspaceTimezone(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(req, context.moduleId, data.map((user) => user.id), context);
 
       return {
@@ -438,7 +455,7 @@ export class UsersService extends TenantAbstractService<User> {
         tenant: req.tenantConnection.options.database,
         count: data.length,
         data: data.map((user) =>
-          this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context),
+          this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context, timeZone),
         ),
       };
     } catch {
@@ -469,6 +486,7 @@ export class UsersService extends TenantAbstractService<User> {
 
       const [data, total] = await repo.findAndCount(queryOptions);
       const context = await this.getUsersSchemaContext(req);
+      const timeZone = await this.resolveWorkspaceTimezone(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(req, context.moduleId, data.map((user) => user.id), context);
 
       return {
@@ -480,7 +498,7 @@ export class UsersService extends TenantAbstractService<User> {
           lastPage: queryOptions.take ? Math.ceil(total / queryOptions.take) || 1 : 1,
         },
         data: data.map((user) =>
-          this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context),
+          this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context, timeZone),
         ),
       };
     } catch {
@@ -498,12 +516,13 @@ export class UsersService extends TenantAbstractService<User> {
       if (!entity) throw new NotFoundException(`User with ID ${id} not found`);
 
       const context = await this.getUsersSchemaContext(req);
+      const timeZone = await this.resolveWorkspaceTimezone(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(req, context.moduleId, [entity.id], context);
 
       return {
         success: true,
         tenant: req.tenantConnection.options.database,
-        data: this.buildUserResponse(entity, dynamicRows.get(entity.id) || {}, context),
+        data: this.buildUserResponse(entity, dynamicRows.get(entity.id) || {}, context, timeZone),
       };
     } catch (error) {
       if (error instanceof NotFoundException) throw error;
@@ -584,7 +603,12 @@ export class UsersService extends TenantAbstractService<User> {
         message: 'Tenant user created successfully',
         tenant: req.tenantConnection.options.database,
         credentialsEmail,
-        data: this.buildUserResponse(payload as User, dynamicData, context),
+        data: this.buildUserResponse(
+          payload as User,
+          dynamicData,
+          context,
+          await this.resolveWorkspaceTimezone(req),
+        ),
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
@@ -708,7 +732,12 @@ export class UsersService extends TenantAbstractService<User> {
         success: true,
         message: 'Tenant user updated successfully',
         tenant: req.tenantConnection.options.database,
-        data: this.buildUserResponse(payload as User, dynamicData, context),
+        data: this.buildUserResponse(
+          payload as User,
+          dynamicData,
+          context,
+          await this.resolveWorkspaceTimezone(req),
+        ),
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
@@ -839,10 +868,11 @@ export class UsersService extends TenantAbstractService<User> {
       qb.orderBy('user.id', 'DESC').take(take);
 
       const users = await qb.getMany();
+      const timeZone = await this.resolveWorkspaceTimezone(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(req, context.moduleId, users.map((user) => user.id), context);
 
       const data = users.map((user) =>
-        this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context),
+        this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context, timeZone),
       );
 
       return {
@@ -1011,6 +1041,8 @@ export class UsersService extends TenantAbstractService<User> {
         ? { id: user.jobPosition.id, name: user.jobPosition.name }
         : null,
       is_system: user.isSystem,
+      last_active: formatLastActiveLabel(user.lastActiveAt, options?.timezone),
+      last_active_at: user.lastActiveAt ?? null,
       created_at: user.createdAt,
       updated_at: user.updatedAt,
     };

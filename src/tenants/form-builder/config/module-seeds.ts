@@ -25,6 +25,7 @@ export type FormBuilderFieldSeed = {
   isShow?: boolean;
   isRequired?: boolean;
   isUnique?: boolean;
+  isReadonly?: boolean;
   isSystemField?: boolean;
   systemMappingKey?: string | null;
   placeholder?: string | null;
@@ -203,6 +204,56 @@ export function ensureActiveSeedField(
         ...(hasKey('order') ? { order: fields.length } : {}),
       },
     ],
+  };
+}
+
+/**
+ * Last active is an API meta field on users (`last_active`), not a form-builder canvas field.
+ * Older builds briefly seeded it into the Users schema; strip it so it does not appear on the form.
+ */
+export const LAST_ACTIVE_FIELD_KEY = 'last_active';
+export const LAST_ACTIVE_FIELD_ID = 'fld_last_active_users';
+export const LAST_ACTIVE_FIELD_MODULE_SLUG = 'users';
+
+function isLastActiveFieldEntry(field: any): boolean {
+  if (!field || typeof field !== 'object') return false;
+  return (
+    String(field.id || '').trim() === LAST_ACTIVE_FIELD_ID ||
+    [field.fieldKey, field.key, field.name, field.systemMappingKey, field.label].some(
+      (value) => {
+        const normalized = String(value || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[\s-]+/g, '_');
+        return normalized === LAST_ACTIVE_FIELD_KEY || normalized === 'last_active';
+      },
+    )
+  );
+}
+
+/** Removes accidental Last active form fields from Users schemas. */
+export function ensureLastActiveSeedField(
+  fields: any[],
+  moduleSlug: string,
+): { fields: any[]; changed: boolean } {
+  if (moduleSlug !== LAST_ACTIVE_FIELD_MODULE_SLUG || !Array.isArray(fields) || !fields.length) {
+    return { fields, changed: false };
+  }
+
+  const next = fields.filter((field) => !isLastActiveFieldEntry(field));
+  if (next.length === fields.length) {
+    return { fields, changed: false };
+  }
+
+  return {
+    changed: true,
+    fields: next.map((field, index) => {
+      if (!field || typeof field !== 'object') return field;
+      const patched = { ...field };
+      if ('sortOrder' in patched) patched.sortOrder = index;
+      if ('order' in patched) patched.order = index;
+      return patched;
+    }),
   };
 }
 

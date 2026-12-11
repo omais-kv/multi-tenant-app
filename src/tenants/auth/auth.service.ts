@@ -504,6 +504,14 @@ export class TenantAuthService {
     }
   }
 
+  /** Stamp last_active_at without reloading relations or re-hashing the password. */
+  private async touchLastActive(tenantConnection: DataSource, userId: number): Promise<void> {
+    const now = new Date();
+    await tenantConnection.getRepository(User).update({ id: userId } as any, {
+      lastActiveAt: now,
+    } as any);
+  }
+
   private async clearRefreshTokens(tenantConnection: DataSource, userId: number): Promise<void> {
     await this.getRefreshTokenRepo(tenantConnection)
       .createQueryBuilder()
@@ -803,6 +811,7 @@ export class TenantAuthService {
       // Checked only after the password is verified so the inactive status is not
       // revealed to someone who does not know the credentials.
       this.assertUserIsActive(user);
+      await this.touchLastActive(tenantConnection, user.id);
 
       const rolePermissionNames = (user.role?.permissions ?? []).map((permission) => permission.name);
       const resolvedPermissions = await this.resolveEffectivePermissions(tenantConnection, user);
@@ -1117,6 +1126,8 @@ export class TenantAuthService {
       await this.clearRefreshTokens(tenantConnection, user.id);
       throw new ForbiddenException(INACTIVE_ACCOUNT_MESSAGE);
     }
+
+    await this.touchLastActive(tenantConnection, user.id);
 
     return this.buildAuthSessionResponse(
       req,

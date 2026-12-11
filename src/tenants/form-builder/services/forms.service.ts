@@ -17,6 +17,7 @@ import {
 } from '../entities';
 import {
   ensureActiveSeedField,
+  ensureLastActiveSeedField,
   ensureReportingGroupSeedField,
   ensureDepartmentDescriptionSeedField,
   FORM_BUILDER_MODULE_SEEDS,
@@ -200,7 +201,11 @@ export class FormsService {
       slug,
     );
     const { fields: withActive, changed: activeChanged } = ensureActiveSeedField(withImage, slug);
-    const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(withActive, slug);
+    const { fields: withLastActive, changed: lastActiveChanged } = ensureLastActiveSeedField(withActive, slug);
+    const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(
+      withLastActive,
+      slug,
+    );
     const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
 
     if (
@@ -208,6 +213,7 @@ export class FormsService {
       !readonlyChanged &&
       !imageChanged &&
       !activeChanged &&
+      !lastActiveChanged &&
       !reportingGroupChanged &&
       !descriptionChanged
     ) {
@@ -590,7 +596,7 @@ export class FormsService {
         // isEditable=false locks the field in form builder (cannot delete).
         // isReadonly controls fillability on create/edit forms.
         isEditable: item.isEditable ?? true,
-        isReadonly: false,
+        isReadonly: item.isReadonly ?? false,
         isSystemField: item.isSystemField ?? false,
         systemMappingKey: item.isSystemField ? (item.systemMappingKey ?? item.key) : null,
         isShow: item.isShow ?? true,
@@ -661,9 +667,18 @@ export class FormsService {
         const { fields: repairedFields, changed: repairChanged } =
           this.repairIdentityFieldsReadonly(rawFields);
         const { fields: withActive, changed: activeChanged } = ensureActiveSeedField(repairedFields, slug);
-        const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(withActive, slug);
+        const { fields: withLastActive, changed: lastActiveChanged } = ensureLastActiveSeedField(withActive, slug);
+        const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(
+          withLastActive,
+          slug,
+        );
         const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
-        const changed = repairChanged || activeChanged || reportingGroupChanged || descriptionChanged;
+        const changed =
+          repairChanged ||
+          activeChanged ||
+          lastActiveChanged ||
+          reportingGroupChanged ||
+          descriptionChanged;
         if (changed) {
           activeVersion.schemaSnapshot = {
             ...activeVersion.schemaSnapshot,
