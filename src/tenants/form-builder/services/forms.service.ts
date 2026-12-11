@@ -133,6 +133,49 @@ export class FormsService {
     }
   }
 
+  /**
+   * Ensures every seeded core module has at least one form so GET /forms
+   * (Select Module) includes newer modules like Departments on existing tenants.
+   */
+  private async ensureCoreModuleForms(req: any): Promise<void> {
+    const moduleRepo = req.tenantConnection.getRepository(DynamicModule);
+    const formRepo = req.tenantConnection.getRepository(Form);
+    const modules = await moduleRepo.find({
+      where: { slug: In(this.modulesSeed.map((item) => item.slug)) },
+    });
+    if (!modules.length) return;
+
+    const moduleIds = modules.map((module) => module.id);
+    const existingForms = await formRepo.find({
+      where: { moduleId: In(moduleIds) },
+      select: ['id', 'moduleId'],
+    });
+    const modulesWithForms = new Set(
+      existingForms.map((form) => form.moduleId).filter((id): id is number => Number.isFinite(id)),
+    );
+
+    const actor = this.getActorId(req);
+    for (const moduleEntity of modules) {
+      if (modulesWithForms.has(moduleEntity.id)) continue;
+
+      const form = await formRepo.save(
+        formRepo.create({
+          moduleId: moduleEntity.id,
+          name: `${moduleEntity.name} Form`,
+          status: FormStatus.DRAFT,
+          autosaveSchema: null,
+          createdBy: actor,
+          updatedBy: actor,
+        }),
+      );
+
+      const moduleSeed = this.moduleSeedBySlug.get(moduleEntity.slug);
+      if (moduleSeed?.defaultFields?.length) {
+        await this.bootstrapDefaultFields(req, form, moduleSeed.defaultFields);
+      }
+    }
+  }
+
   private async buildRuntimeSnapshot(req: any, formId: number): Promise<Record<string, any>> {
     const formRepo = req.tenantConnection.getRepository(Form);
     const form = await formRepo.findOne({ where: { id: formId }, relations: ['module'] });
@@ -730,6 +773,9 @@ export class FormsService {
   }
 
   async findAll(req: any) {
+    await this.ensureCoreModules(req);
+    await this.ensureCoreModuleForms(req);
+
     const repo = req.tenantConnection.getRepository(Form);
     const data = (await repo.find({
       relations: ['module'],
