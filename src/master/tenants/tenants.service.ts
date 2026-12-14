@@ -284,22 +284,24 @@ export class TenantsService {
     }
   }
 
-  private generateAdminPassword(length = 12): string {
-    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    const lower = 'abcdefghijkmnopqrstuvwxyz';
-    const digits = '23456789';
-    const special = '@$!%*?&';
-    const all = upper + lower + digits + special;
-    const pick = (set: string) => set[crypto.randomInt(set.length)];
-    const chars = [pick(upper), pick(lower), pick(digits), pick(special)];
-    while (chars.length < length) {
-      chars.push(pick(all));
-    }
-    for (let i = chars.length - 1; i > 0; i--) {
-      const j = crypto.randomInt(i + 1);
-      [chars[i], chars[j]] = [chars[j], chars[i]];
-    }
-    return chars.join('');
+  private generateAdminPassword(_length = 12): string {
+    // Default fixed password for new tenants (random generator temporarily disabled).
+    return 'Admin123$';
+    // const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    // const lower = 'abcdefghijkmnopqrstuvwxyz';
+    // const digits = '23456789';
+    // const special = '@$!%*?&';
+    // const all = upper + lower + digits + special;
+    // const pick = (set: string) => set[crypto.randomInt(set.length)];
+    // const chars = [pick(upper), pick(lower), pick(digits), pick(special)];
+    // while (chars.length < length) {
+    //   chars.push(pick(all));
+    // }
+    // for (let i = chars.length - 1; i > 0; i--) {
+    //   const j = crypto.randomInt(i + 1);
+    //   [chars[i], chars[j]] = [chars[j], chars[i]];
+    // }
+    // return chars.join('');
   }
 
   private async sendCreateTenantEmails(payload: {

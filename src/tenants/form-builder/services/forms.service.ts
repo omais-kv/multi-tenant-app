@@ -20,6 +20,7 @@ import {
   ensureLastActiveSeedField,
   ensureReportingGroupSeedField,
   ensureDepartmentDescriptionSeedField,
+  ensureUserDepartmentSeedField,
   FORM_BUILDER_MODULE_SEEDS,
   FormBuilderFieldSeed,
   FormBuilderModuleType,
@@ -206,7 +207,11 @@ export class FormsService {
       withLastActive,
       slug,
     );
-    const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
+    const { fields: withUserDepartment, changed: userDepartmentChanged } = ensureUserDepartmentSeedField(
+      withReportingGroup,
+      slug,
+    );
+    const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withUserDepartment, slug);
 
     if (
       !idsChanged &&
@@ -215,6 +220,7 @@ export class FormsService {
       !activeChanged &&
       !lastActiveChanged &&
       !reportingGroupChanged &&
+      !userDepartmentChanged &&
       !descriptionChanged
     ) {
       return form;
@@ -672,12 +678,17 @@ export class FormsService {
           withLastActive,
           slug,
         );
-        const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
+        const { fields: withUserDepartment, changed: userDepartmentChanged } = ensureUserDepartmentSeedField(
+          withReportingGroup,
+          slug,
+        );
+        const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withUserDepartment, slug);
         const changed =
           repairChanged ||
           activeChanged ||
           lastActiveChanged ||
           reportingGroupChanged ||
+          userDepartmentChanged ||
           descriptionChanged;
         if (changed) {
           activeVersion.schemaSnapshot = {

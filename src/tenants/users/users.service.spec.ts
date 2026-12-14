@@ -135,7 +135,7 @@ describe('UsersService dynamic fields', () => {
           data: {
             favorite_color: 'blue',
             employee_code: 'EMP-001',
-            department: 'Operations',
+            fld_department_users: 'Operations',
             nickname: 'JD',
           },
         }),
@@ -176,7 +176,7 @@ describe('UsersService dynamic fields', () => {
         data: expect.objectContaining({
           fld_test_favorite_color: 'blue',
           employee_code: 'EMP-001',
-          department: 'Operations',
+          fld_department_users: 'Operations',
           nickname: 'JD',
         }),
       }),
@@ -186,7 +186,7 @@ describe('UsersService dynamic fields', () => {
     expect(result.tenant).toBe('tenant_kingdomvision');
     expect(result.data.fld_test_favorite_color).toBe('blue');
     expect(result.data.employee_code).toBe('EMP-001');
-    expect(result.data.department).toBe('Operations');
+    expect(result.data.fld_department_users).toBe('Operations');
     expect(result.data.nickname).toBe('JD');
     expect(result.data.fld_test_name).toBe('John Doe');
     expect(result.data.fld_test_password).toBe('Secret123!');
@@ -427,6 +427,8 @@ describe('UsersService dynamic fields', () => {
         email: 'john@kingdomvision.com',
         password: 'Secret123!',
         password_confirm: 'Secret123!',
+        // Satisfy the Users Department seed field so this test only asserts Favorite Color.
+        department: 'Operations',
       }),
     ).rejects.toMatchObject({
       response: {
@@ -520,6 +522,7 @@ describe('UsersService dynamic fields', () => {
       email: 'john@kingdomvision.com',
       password: 'Secret123!',
       password_confirm: 'Secret123!',
+      department: 'Operations',
     });
 
     expect(userRepo.create).toHaveBeenCalledWith({});
@@ -614,6 +617,7 @@ describe('UsersService dynamic fields', () => {
       password: 'admin123',
       password_confirm: 'admin123',
       fld_test_phone: '03102135074',
+      department: 'Operations',
     });
 
     expect(userRepo.save).toHaveBeenCalledWith(
@@ -671,6 +675,7 @@ describe('UsersService dynamic fields', () => {
       password: 'Secret123!',
       password_confirm: 'Secret123!',
       role_id: 1,
+      department: 'Operations',
     });
 
     expect(sendSpy).toHaveBeenCalledWith(
@@ -764,6 +769,7 @@ describe('UsersService dynamic fields', () => {
       favorite_color: 'blue',
       employee_code: 'EMP-009',
       emergency_contact: '+1 999 111',
+      department: 'Operations',
     });
 
     expect(dynamicRepo.save).toHaveBeenCalledWith(
@@ -773,6 +779,7 @@ describe('UsersService dynamic fields', () => {
           legacy_tag: 'old-value',
           employee_code: 'EMP-009',
           emergency_contact: '+1 999 111',
+          fld_department_users: 'Operations',
         },
       }),
     );
@@ -846,6 +853,7 @@ describe('UsersService dynamic fields', () => {
 
     const result = await service.update(req, 101, {
       job_position_id: 2,
+      department: 'Operations',
     });
 
     expect(result.success).toBe(true);
@@ -996,7 +1004,7 @@ describe('UsersService dynamic fields', () => {
         {
           moduleId: 10,
           entityId: 101,
-          data: { department: 'Operations', employee_code: 'EMP-001' },
+          data: { fld_department_users: 'Operations', employee_code: 'EMP-001' },
         },
       ]),
       findOne: jest.fn(),
@@ -1026,7 +1034,7 @@ describe('UsersService dynamic fields', () => {
     expect(qb.andWhere).toHaveBeenCalledWith('user.id IN (:...dynamicIds)', { dynamicIds: [101] });
     expect(result.success).toBe(true);
     expect(result.count).toBe(1);
-    expect(result.data[0].department).toBe('Operations');
+    expect(result.data[0].fld_department_users).toBe('Operations');
   });
 
   it('search filters users by custom checkbox dynamic field option', async () => {

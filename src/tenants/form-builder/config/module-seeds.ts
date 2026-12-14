@@ -392,6 +392,147 @@ export function ensureReportingGroupSeedField(
 }
 
 /**
+ * Users default field "Department": dynamic dropdown fed by the Departments module
+ * (`endpoint: 'departments'` so Form Builder "Select Module" shows Departments preselected).
+ * Inserted immediately before Job Position. Stored as a non-system field (users have no
+ * `department_id` column); job positions keep their own department link separately.
+ */
+export const USER_DEPARTMENT_FIELD_KEY = 'department';
+export const USER_DEPARTMENT_FIELD_ID = 'fld_department_users';
+export const USER_DEPARTMENT_MODULE_SLUG = 'departments';
+
+function buildUserDepartmentSchemaField(): Record<string, unknown> {
+  return {
+    id: USER_DEPARTMENT_FIELD_ID,
+    fieldKey: USER_DEPARTMENT_FIELD_KEY,
+    label: 'Department',
+    name: USER_DEPARTMENT_FIELD_KEY,
+    fieldTypeName: 'dropdown',
+    placeholder: 'Select department',
+    helpText: null,
+    isRequired: true,
+    isEditable: false,
+    isUnique: false,
+    isReadonly: false,
+    isSystemField: false,
+    systemMappingKey: null,
+    isShow: true,
+    optionSource: {
+      type: 'dynamic',
+      method: 'GET',
+      endpoint: USER_DEPARTMENT_MODULE_SLUG,
+      response: {
+        dataPath: 'data',
+        labelKey: 'name',
+        valueKey: 'id',
+      },
+    },
+  };
+}
+
+function isUserDepartmentField(field: any): boolean {
+  return (
+    field &&
+    typeof field === 'object' &&
+    (String(field.id || '').trim() === USER_DEPARTMENT_FIELD_ID ||
+      fieldIdentityValues(field).includes(USER_DEPARTMENT_FIELD_KEY) ||
+      String(field.label || '').trim().toLowerCase() === 'department')
+  );
+}
+
+function isUserJobPositionField(field: any): boolean {
+  if (!field || typeof field !== 'object') return false;
+  const identities = fieldIdentityValues(field);
+  return (
+    identities.includes('jobposition') ||
+    identities.includes('job_position') ||
+    identities.includes('job_position_id') ||
+    String(field.label || '').trim().toLowerCase() === 'job position'
+  );
+}
+
+function reindexUserSchemaFieldOrder(fields: any[]): any[] {
+  return fields.map((field, index) => {
+    if (!field || typeof field !== 'object') return field;
+    const patched = { ...field };
+    if ('sortOrder' in patched) patched.sortOrder = index;
+    if ('order' in patched) patched.order = index;
+    return patched;
+  });
+}
+
+function resolveUserDepartmentInsertIndex(fields: any[]): number {
+  const jobPositionIndex = fields.findIndex((field) => isUserJobPositionField(field));
+  if (jobPositionIndex >= 0) return jobPositionIndex;
+
+  const activeIndex = fields.findIndex(
+    (field) =>
+      String(field?.id || '').trim() === 'fld_is_active_users' ||
+      fieldIdentityValues(field).includes(ACTIVE_FIELD_KEY),
+  );
+  if (activeIndex >= 0) return activeIndex;
+
+  return fields.length;
+}
+
+/**
+ * Adds the Department dropdown to an existing Users form schema when it is missing
+ * (existing tenants), or moves it immediately before Job Position when it already exists
+ * elsewhere (e.g. previously appended at the end). Falls back to just before Active, then
+ * append. Reindexes sortOrder/order so the Form Builder canvas does not leave it last.
+ * Empty schemas are left alone. Idempotent when already correctly placed.
+ */
+export function ensureUserDepartmentSeedField(
+  fields: any[],
+  moduleSlug: string,
+): { fields: any[]; changed: boolean } {
+  if (moduleSlug !== 'users' || !Array.isArray(fields) || !fields.length) {
+    return { fields, changed: false };
+  }
+
+  const existingIndex = fields.findIndex((field) => isUserDepartmentField(field));
+  const desiredIndex = resolveUserDepartmentInsertIndex(
+    existingIndex >= 0 ? fields.filter((_, index) => index !== existingIndex) : fields,
+  );
+
+  if (existingIndex >= 0) {
+    // Already immediately before Job Position / Active target — only reindex if
+    // stale sortOrder/order would still render the field at the end of the canvas.
+    if (existingIndex === desiredIndex) {
+      const needsReindex = fields.some(
+        (field, index) =>
+          field &&
+          typeof field === 'object' &&
+          (('sortOrder' in field && field.sortOrder !== index) ||
+            ('order' in field && field.order !== index)),
+      );
+      if (!needsReindex) {
+        return { fields, changed: false };
+      }
+      return { fields: reindexUserSchemaFieldOrder(fields), changed: true };
+    }
+
+    const next = [...fields];
+    const [departmentField] = next.splice(existingIndex, 1);
+    const insertAt = resolveUserDepartmentInsertIndex(next);
+    next.splice(insertAt, 0, departmentField);
+    return { fields: reindexUserSchemaFieldOrder(next), changed: true };
+  }
+
+  const next = [...fields];
+  const insertAt = resolveUserDepartmentInsertIndex(next);
+  const anchor = next[insertAt] ?? next[insertAt - 1];
+  const departmentField: Record<string, unknown> = buildUserDepartmentSchemaField();
+  if (anchor && typeof anchor === 'object') {
+    if ('sortOrder' in anchor) departmentField.sortOrder = insertAt;
+    if ('order' in anchor) departmentField.order = insertAt;
+  }
+
+  next.splice(insertAt, 0, departmentField);
+  return { fields: reindexUserSchemaFieldOrder(next), changed: true };
+}
+
+/**
  * Departments default field "Description": optional textarea mapped to the `description` text column,
  * placed right after Department Name and before Active.
  */
@@ -567,6 +708,26 @@ const userDefaultFields: readonly FormBuilderFieldSeed[] = [
       type: 'dynamic',
       method: 'GET',
       endpoint: 'roles',
+      response: {
+        dataPath: 'data',
+        labelKey: 'name',
+        valueKey: 'id',
+      },
+    },
+  },
+  {
+    id: USER_DEPARTMENT_FIELD_ID,
+    key: USER_DEPARTMENT_FIELD_KEY,
+    label: 'Department',
+    name: USER_DEPARTMENT_FIELD_KEY,
+    type: 'dropdown',
+    isRequired: true,
+    isEditable: false,
+    placeholder: 'Select department',
+    optionSource: {
+      type: 'dynamic',
+      method: 'GET',
+      endpoint: USER_DEPARTMENT_MODULE_SLUG,
       response: {
         dataPath: 'data',
         labelKey: 'name',
