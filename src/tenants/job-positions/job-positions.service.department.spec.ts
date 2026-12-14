@@ -191,7 +191,7 @@ describe('JobPositionsService department link', () => {
   });
 
   describe('search', () => {
-    it('joins the department and filters by department_id', async () => {
+    it('joins the department and filters by departmentId', async () => {
       const qb: any = {
         leftJoinAndSelect: jest.fn().mockReturnThis(),
         andWhere: jest.fn().mockReturnThis(),
@@ -211,6 +211,21 @@ describe('JobPositionsService department link', () => {
       expect(result.data[0].department).toEqual({ id: 1, name: 'Kitchen', is_active: true });
       expect(result.data[0].people_count).toBe(0);
       expect(result.data[0].forms_assigned_count).toBe(0);
+    });
+
+    it('returns empty when no filters are provided (e.g. unrecognized query keys)', async () => {
+      const jobPositionRepo = { createQueryBuilder: jest.fn() };
+      jest.spyOn(service as any, 'getRepo').mockReturnValue(jobPositionRepo);
+
+      const result = await service.search(buildReq(jobPositionRepo, [kitchen]), 500, {});
+
+      expect(jobPositionRepo.createQueryBuilder).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        success: true,
+        tenant: 'tenant_brian',
+        count: 0,
+        data: [],
+      });
     });
   });
 
