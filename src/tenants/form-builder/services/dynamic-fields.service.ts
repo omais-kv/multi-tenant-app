@@ -4,6 +4,7 @@ import {
   ensureActiveSeedField,
   ensureReportingGroupSeedField,
   ensureDepartmentDescriptionSeedField,
+  ensureUserDepartmentSeedField,
   FORM_BUILDER_MODULE_SEEDS,
 } from '../config/module-seeds';
 import { DynamicModule, EntityDynamicData, Form, FormVersion } from '../entities';
@@ -280,7 +281,8 @@ export class DynamicFieldsService {
     // re-saved, so responses carry it. Persisted by FormsService when the form is loaded.
     const { fields: withActive } = ensureActiveSeedField(backfilledFields, slug);
     const { fields: withReportingGroup } = ensureReportingGroupSeedField(withActive, slug);
-    const { fields } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
+    const { fields: withUserDepartment } = ensureUserDepartmentSeedField(withReportingGroup, slug);
+    const { fields } = ensureDepartmentDescriptionSeedField(withUserDepartment, slug);
 
     // Pass 1: record authoritative ownership of every field's identity keys so a
     // field can never later claim another field's id/canonical/fieldKey/name via
