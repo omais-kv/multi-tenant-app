@@ -220,8 +220,12 @@ describe('FormsService', () => {
 
       expect(r.formRepo.save).toHaveBeenCalledTimes(1);
       const fields = result.data.autosaveSchema.fields;
-      expect(fields.map((f: any) => f.id)).toEqual(['fld_name', 'fld_is_active_users']);
-      expect(fields[1]).toMatchObject({
+      expect(fields.map((f: any) => f.id)).toEqual([
+        'fld_name',
+        'fld_department_users',
+        'fld_is_active_users',
+      ]);
+      expect(fields[2]).toMatchObject({
         fieldTypeName: 'radio',
         systemMappingKey: 'is_active',
         defaultValue: true,
@@ -229,6 +233,12 @@ describe('FormsService', () => {
           { label: 'Yes', value: 'true', isDefault: true, sortOrder: 0 },
           { label: 'No', value: 'false', isDefault: false, sortOrder: 1 },
         ],
+      });
+      expect(fields[1]).toMatchObject({
+        id: 'fld_department_users',
+        fieldKey: 'department',
+        fieldTypeName: 'dropdown',
+        isRequired: true,
       });
 
       // second load: already present -> no further save
@@ -265,6 +275,7 @@ describe('FormsService', () => {
       expect(r.formRepo.save).toHaveBeenCalledTimes(1);
       expect(result.data.autosaveSchema.fields.map((f: any) => f.id)).toEqual([
         'fld_name',
+        'fld_department_users',
         'fld_is_active_users',
       ]);
     });
