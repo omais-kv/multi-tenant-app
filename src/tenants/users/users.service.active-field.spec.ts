@@ -110,6 +110,8 @@ describe('UsersService Active (is_active) field', () => {
     password: 'Secret123!',
     password_confirm: 'Secret123!',
     role_id: 1,
+    // Required Users Department seed field (backfilled for legacy schemas).
+    department: 'Operations',
   };
 
   it('create defaults is_active to true and returns it keyed by the Active field id (legacy schema backfilled)', async () => {
@@ -153,11 +155,11 @@ describe('UsersService Active (is_active) field', () => {
     userRepo.save.mockImplementation(async (u: any) => u);
     const req = buildReq(userRepo);
 
-    const off = await service.update(req, 101, { is_active: false });
+    const off = await service.update(req, 101, { is_active: false, department: 'Operations' });
     expect(existing.isActive).toBe(false);
     expect(off.data.fld_is_active_users).toBe(false);
 
-    const untouched = await service.update(req, 101, { name: 'Johnny' });
+    const untouched = await service.update(req, 101, { name: 'Johnny', department: 'Operations' });
     expect(existing.isActive).toBe(false);
     expect(untouched.data.fld_is_active_users).toBe(false);
   });
@@ -198,12 +200,14 @@ describe('UsersService Active (is_active) field', () => {
     const req = buildReq(userRepo);
 
     req.user = { id: 101 };
-    await expect(service.update(req, 101, { is_active: false })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.update(req, 101, { is_active: false, department: 'Operations' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
     expect(userRepo.save).not.toHaveBeenCalled();
 
     // Another admin can deactivate them.
     req.user = { id: 99 };
-    await service.update(req, 101, { is_active: false });
+    await service.update(req, 101, { is_active: false, department: 'Operations' });
     expect(userRepo.save).toHaveBeenCalled();
   });
 });
