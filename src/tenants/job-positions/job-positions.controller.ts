@@ -43,10 +43,14 @@ export class JobPositionController {
         @Req() req,
         @Query('name') name?: string,
         @Query('description') description?: string,
-        @Query('permission_id') permissionId?: string,
-        @Query('department_id') departmentId?: string,
+        @Query('permission_id') permissionIdSnake?: string,
+        @Query('permissionId') permissionIdCamel?: string,
+        @Query('department_id') departmentIdSnake?: string,
+        @Query('departmentId') departmentIdCamel?: string,
         @Query('limit') limit?: string,
     ) {
+        const permissionId = permissionIdCamel || permissionIdSnake;
+        const departmentId = departmentIdCamel || departmentIdSnake;
         return this.jobPositionService.search(req, limit ? Number(limit) : undefined, {
             name,
             description,
