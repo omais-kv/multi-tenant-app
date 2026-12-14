@@ -1,5 +1,3 @@
-import { IAdminDetails } from './admin-details.interface';
-
 export interface ITenantResponse {
   success: boolean;
   message: string;
@@ -13,6 +11,11 @@ export interface ITenantResponse {
     subdomainUrl: string;
     customDomainUrl?: string | null;
     email?: string | null;
+    credentialsEmail?: {
+      sent: boolean;
+      recipients: string[];
+      error: string | null;
+    };
     phoneCountryCode?: string | null;
     phoneNumber?: string | null;
     phone?: string | null;
@@ -25,6 +28,7 @@ export interface ITenantResponse {
     city?: string | null;
     address?: string | null;
     postalCode?: string | null;
+    timezone?: string | null;
     status?: string | null;
     plan?: string | null;
     planId?: number | null;
@@ -32,6 +36,13 @@ export interface ITenantResponse {
     billingCycle?: string | null;
     trialEndsAt?: Date | null;
     subscription?: unknown;
-    admin: IAdminDetails;
+    stripe?: {
+      configured: boolean;
+      customerId: string | null;
+      subscriptionId: string | null;
+    };
+    loginUrl: string;
+    loginApiUrl: string;
+    tenantSlug: string;
   };
 }

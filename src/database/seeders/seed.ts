@@ -18,6 +18,14 @@ import {
   DataCollectionEmailTemplateSeeder,
   BillingPermissionsSeeder,
   BillingPlansSeeder,
+  DataCollectionRestaurantTemplatesSeeder,
+  ReportingCategoryPermissionsSeeder,
+  TenantSeeder,
+  TenantJobPositionsSeeder,
+  VendorsSeeder,
+  ItemsSeeder,
+  TimezoneSeeder,
+  DepartmentPermissionsSeeder,
 } from '../seeders';
 
 (async () => {
@@ -25,11 +33,13 @@ import {
     new PermissionSeeder(),
     new RoleSeeder(),
     new UserSeeder(),
+    new TenantSeeder(),
     new JobPositionSeeder(),
     new LocationSeeder(),
     new CountrySeeder(),
     new StateSeeder(),
     new CitySeeder(),
+    new TimezoneSeeder(),
     new GlobalMailSettingSeeder(),
     new UserEmailTemplateSeeder(),
     new FormBuilderModulesSeeder(),
@@ -38,6 +48,12 @@ import {
     new DataCollectionEmailTemplateSeeder(),
     new BillingPermissionsSeeder(),
     new BillingPlansSeeder(),
+    new TenantJobPositionsSeeder(),
+    new VendorsSeeder(),
+    new ItemsSeeder(),
+    new DataCollectionRestaurantTemplatesSeeder(),
+    new ReportingCategoryPermissionsSeeder(),
+    new DepartmentPermissionsSeeder(),
   ]);
 
   const shouldReset = process.argv.includes('--reset') || process.argv.includes('reset');

@@ -1,8 +1,11 @@
-import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
-import { DataSource, Repository } from 'typeorm';
+import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { DataSource, In, Repository } from 'typeorm';
 import { TenantAbstractService } from '../../common/abstract';
 import { DynamicFieldsService, DynamicSchemaContext } from '../form-builder/services';
+import { EntityDynamicData } from '../form-builder/entities/entity-dynamic-data.entity';
 import { Vendor } from './entities';
+import { templateSchemaContainsReference } from '../../common/utils/template-reference.util';
+import { DataCollectionTemplate } from '../data-collection/entities';
 
 @Injectable()
 export class VendorsService extends TenantAbstractService<Vendor> {
@@ -11,11 +14,16 @@ export class VendorsService extends TenantAbstractService<Vendor> {
   private readonly fallbackSystemFieldKeys = new Set([
     'id',
     'vendor_name',
+    'is_active',
     'created_at',
     'updated_at',
     'created_by',
     'updated_by',
   ]);
+
+  private readonly relationFieldAliases: Record<string, string> = {
+    isActive: 'is_active',
+  };
 
   private readonly ignoredPayloadKeys = new Set([
     'id',
@@ -49,6 +57,7 @@ export class VendorsService extends TenantAbstractService<Vendor> {
   private getContext(req: any): Promise<DynamicSchemaContext> {
     return this.dynamicFields.getSchemaContext(req, this.moduleSlug, {
       fallbackSystemFieldKeys: this.fallbackSystemFieldKeys,
+      relationFieldAliases: this.relationFieldAliases,
     });
   }
 
@@ -102,6 +111,14 @@ export class VendorsService extends TenantAbstractService<Vendor> {
     ) {
       vendor.vendorName = String(staticPayload.vendor_name).trim();
     }
+
+    // Active toggle: new vendors default to active; updates only change it when sent.
+    const isActive = this.dynamicFields.parseBooleanFlag(staticPayload.is_active);
+    if (isActive !== undefined) {
+      vendor.isActive = isActive;
+    } else if (isCreate) {
+      vendor.isActive = true;
+    }
   }
 
   private buildVendorResponse(
@@ -111,10 +128,14 @@ export class VendorsService extends TenantAbstractService<Vendor> {
   ): Record<string, any> {
     return this.dynamicFields.buildResponse(
       context,
-      { vendor_name: vendor.vendorName },
+      { vendor_name: vendor.vendorName, is_active: vendor.isActive ?? true },
       dynamicData,
       {
         id: vendor.id,
+        // Dropdown optionSource uses labelKey: 'name' (e.g. Item → Select Vendor).
+        name: vendor.vendorName,
+        // Flat flag so dropdown/lookup consumers can hide inactive records client-side.
+        is_active: vendor.isActive ?? true,
         created_by: vendor.createdBy,
         updated_by: vendor.updatedBy,
         created_at: vendor.createdAt,
@@ -331,6 +352,11 @@ export class VendorsService extends TenantAbstractService<Vendor> {
         const canonicalKey = this.dynamicFields.resolveCanonicalKey(context, key);
         if (canonicalKey === 'vendor_name') {
           qb.andWhere('vendor.vendorName ILIKE :vendor_name', { vendor_name: `%${value}%` });
+        } else if (canonicalKey === 'is_active') {
+          const isActive = this.dynamicFields.parseBooleanFlag(value);
+          if (isActive !== undefined) {
+            qb.andWhere('vendor.isActive = :isActive', { isActive });
+          }
         } else {
           trueDynamicFilters[key] = value;
         }
@@ -363,12 +389,109 @@ export class VendorsService extends TenantAbstractService<Vendor> {
         data,
       };
     } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       console.error('Vendor search failed:', error);
       throw new InternalServerErrorException(`Failed to search vendors: ${(error as Error).message}`);
     }
   }
 
+  private async findLinkedItemCounts(req: any, vendorIds: number[]): Promise<Map<number, number>> {
+    const counts = new Map<number, number>();
+    if (!vendorIds.length) return counts;
+
+    const itemContext = await this.dynamicFields.getSchemaContext(req, 'items', {
+      fallbackSystemFieldKeys: new Set(['id', 'item_name', 'vendor_id']),
+    });
+    const vendorFieldId = itemContext.fieldIdByCanonicalKey.get('vendor_id') ||
+      itemContext.fieldIdByAnyKey.get('vendor_id') || null;
+
+    if (!itemContext.moduleId) return counts;
+    const dynamicRepo = req.tenantConnection.getRepository(EntityDynamicData) as Repository<EntityDynamicData>;
+    const rows = await dynamicRepo.find({ where: { moduleId: itemContext.moduleId } });
+
+    const normalizeId = (value: unknown): number | null => {
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+      if (typeof value === 'string' && value.trim() !== '') {
+        const id = Number(value);
+        return Number.isFinite(id) ? id : null;
+      }
+      if (value && typeof value === 'object') {
+        return normalizeId((value as any).id);
+      }
+      return null;
+    };
+
+    for (const row of rows) {
+      const data = row.data || {};
+      const candidates = [data.vendor_id, vendorFieldId ? data[vendorFieldId] : undefined];
+      for (const candidate of candidates) {
+        const rawValues = Array.isArray(candidate) ? candidate : [candidate];
+        for (const value of rawValues) {
+          const vendorId = normalizeId(value);
+          if (vendorId !== null && vendorIds.includes(vendorId)) {
+            counts.set(vendorId, (counts.get(vendorId) || 0) + 1);
+          }
+        }
+      }
+    }
+    return counts;
+  }
+
+  private async assertNoLinkedItems(req: any, vendorIds: number[]): Promise<void> {
+    const linked = await this.findLinkedItemCounts(req, vendorIds);
+    if (!linked.size) return;
+    throw new ConflictException(
+      vendorIds.length === 1
+        ? 'This vendor cannot be deleted because it is linked to items. Please remove this vendor from items first.'
+        : 'These vendors cannot be deleted because they are linked to items. Please remove the vendors from items first.',
+    );
+  }
+
+  private async assertNoTemplateLinks(req: any, vendorIds: number[], isBulk: boolean): Promise<void> {
+    const templateRepo = req.tenantConnection.getRepository(DataCollectionTemplate) as Repository<DataCollectionTemplate>;
+    const templates = await templateRepo.find({ select: ['id', 'schema'] });
+    if (templates.some((template) => templateSchemaContainsReference(template.schema, 'vendors', vendorIds))) {
+      throw new ConflictException(
+        isBulk
+          ? 'These vendors cannot be deleted because they are linked to the Form Templates. Please remove the vendors from templates first.'
+          : 'This vendor cannot be deleted because it is linked to the Form Template. Please remove this vendor from template first.',
+      );
+    }
+  }
+
+  private async assertVendorDeletionAllowed(req: any, vendorIds: number[], isBulk: boolean): Promise<void> {
+    const linkedToItems = (await this.findLinkedItemCounts(req, vendorIds)).size > 0;
+    const templateRepo = req.tenantConnection.getRepository(DataCollectionTemplate) as Repository<DataCollectionTemplate>;
+    const templates = await templateRepo.find({ select: ['id', 'schema'] });
+    const linkedToTemplates = templates.some((template) =>
+      templateSchemaContainsReference(template.schema, 'vendors', vendorIds),
+    );
+
+    if (linkedToItems && linkedToTemplates) {
+      throw new ConflictException(
+        isBulk
+          ? 'These vendors cannot be deleted because they are linked to items and Form Templates. Please remove the vendors from items and templates first.'
+          : 'This vendor cannot be deleted because it is linked to items and the Form Template. Please remove this vendor from items and the template first.',
+      );
+    }
+    if (linkedToItems) {
+      throw new ConflictException(
+        isBulk
+          ? 'These vendors cannot be deleted because they are linked to items. Please remove the vendors from items first.'
+          : 'This vendor cannot be deleted because it is linked to items. Please remove this vendor from items first.',
+      );
+    }
+    if (linkedToTemplates) {
+      throw new ConflictException(
+        isBulk
+          ? 'These vendors cannot be deleted because they are linked to Form Templates. Please remove the vendors from templates first.'
+          : 'This vendor cannot be deleted because it is linked to the Form Template. Please remove this vendor from the template first.',
+      );
+    }
+  }
+
   async delete(req: any, id: number): Promise<any> {
+    await this.assertVendorDeletionAllowed(req, [id], false);
     const context = await this.getContext(req);
     const result = await super.delete(req, id);
     await this.dynamicFields.deleteDynamicRow(req, context.moduleId, id);
@@ -376,6 +499,8 @@ export class VendorsService extends TenantAbstractService<Vendor> {
   }
 
   async bulkDelete(req: any, ids: number[]): Promise<any> {
+    const uniqueIds = [...new Set(ids.map((id) => Number(id)).filter((id) => Number.isFinite(id)))];
+    await this.assertNoLinkedItems(req, uniqueIds);
     const context = await this.getContext(req);
     const result = await super.bulkDelete(req, ids);
     for (const id of result.data.deletedIds as number[]) {

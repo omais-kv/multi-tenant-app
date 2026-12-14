@@ -1,6 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { In, Repository } from 'typeorm';
-import { FORM_BUILDER_MODULE_SEEDS } from '../config/module-seeds';
+import {
+  ensureActiveSeedField,
+  ensureReportingGroupSeedField,
+  ensureDepartmentDescriptionSeedField,
+  FORM_BUILDER_MODULE_SEEDS,
+} from '../config/module-seeds';
 import { DynamicModule, EntityDynamicData, Form, FormVersion } from '../entities';
 
 export interface DynamicFieldDefinition {
@@ -55,6 +60,13 @@ export interface SchemaContextOptions {
  */
 @Injectable()
 export class DynamicFieldsService {
+  private readonly sensitiveResponseKeys = new Set([
+    // `password` is allowed so tenant user edit can prefill from plain_password.
+    // Never expose plain_password as its own key, or password_confirm.
+    'plain_password',
+    'password_confirm',
+  ]);
+
   normalizeFieldAlias(value: string): string {
     return String(value || '')
       .trim()
@@ -67,7 +79,39 @@ export class DynamicFieldsService {
     if (value === undefined || value === null) return false;
     if (typeof value === 'string') return value.trim() !== '';
     if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === 'object') {
+      const record = value as Record<string, unknown>;
+      if ('url' in record || 'path' in record || 'key' in record) {
+        return this.hasPresentValue(record.url ?? record.path ?? record.key);
+      }
+      return Object.keys(record).length > 0;
+    }
     return true;
+  }
+
+  /**
+   * Parses an on/off payload value (boolean, 1/0, 'true'/'false', 'yes'/'no', 'on'/'off').
+   * Returns undefined when the value is absent (undefined / null / ''), and throws a 400
+   * when it is present but not boolean-like. Used for the Active toggle (`is_active`).
+   */
+  parseBooleanFlag(value: unknown, key = 'is_active', label = 'Active'): boolean | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'number' && (value === 0 || value === 1)) return value === 1;
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === '') return undefined;
+      if (['true', '1', 'yes', 'on'].includes(normalized)) return true;
+      if (['false', '0', 'no', 'off'].includes(normalized)) return false;
+    }
+
+    const message = `${label} must be true or false.`;
+    throw new BadRequestException({
+      message: [message],
+      error: 'Bad Request',
+      statusCode: 400,
+      fields: { [key]: message },
+    });
   }
 
   private generateFieldId(): string {
@@ -232,7 +276,11 @@ export class DynamicFieldsService {
     const schemaFields: SchemaFieldRef[] = [];
     const fieldDefinitions = new Map<string, DynamicFieldDefinition>();
 
-    const fields = backfilledFields;
+    // Existing tenants: expose the Active toggle (is_active) even before the stored schema is
+    // re-saved, so responses carry it. Persisted by FormsService when the form is loaded.
+    const { fields: withActive } = ensureActiveSeedField(backfilledFields, slug);
+    const { fields: withReportingGroup } = ensureReportingGroupSeedField(withActive, slug);
+    const { fields } = ensureDepartmentDescriptionSeedField(withReportingGroup, slug);
 
     // Pass 1: record authoritative ownership of every field's identity keys so a
     // field can never later claim another field's id/canonical/fieldKey/name via
@@ -287,6 +335,10 @@ export class DynamicFieldsService {
       if (fieldId) {
         fieldIdByCanonicalKey.set(canonicalKey, fieldId);
         if (fieldKey) fieldIdByCanonicalKey.set(fieldKey, fieldId);
+        if (systemMappingKey) fieldIdByCanonicalKey.set(systemMappingKey, fieldId);
+        if (fieldName && fieldName !== canonicalKey && fieldName !== fieldKey) {
+          fieldIdByCanonicalKey.set(fieldName, fieldId);
+        }
       }
 
       const aliases = [
@@ -346,6 +398,30 @@ export class DynamicFieldsService {
     for (const [alias, canonical] of Object.entries(relationFieldAliases)) {
       aliasToCanonicalMap.set(alias, canonical);
       aliasToCanonicalMap.set(this.normalizeFieldAlias(alias), canonical);
+
+      // Payload keys are remapped to the DB column (e.g. jobPosition → job_position_id).
+      // Keep required/system maps in sync so fld_* / alias payloads are not flagged missing.
+      if (requiredFieldKeys.has(alias)) {
+        requiredFieldKeys.delete(alias);
+        requiredFieldKeys.add(canonical);
+      }
+      if (fieldLabels.has(alias) && !fieldLabels.has(canonical)) {
+        fieldLabels.set(canonical, fieldLabels.get(alias)!);
+      }
+      if (systemFieldKeys.has(alias)) {
+        systemFieldKeys.add(canonical);
+      }
+      for (const field of schemaFields) {
+        if (field.canonicalKey === alias) {
+          field.canonicalKey = canonical;
+        }
+      }
+
+      const fieldId = fieldIdByCanonicalKey.get(alias) || fieldIdByCanonicalKey.get(canonical);
+      if (fieldId) {
+        fieldIdByCanonicalKey.set(alias, fieldId);
+        fieldIdByCanonicalKey.set(canonical, fieldId);
+      }
     }
 
     fallbackSystemFieldKeys.forEach((key) => {
@@ -647,6 +723,39 @@ export class DynamicFieldsService {
     return filtered;
   }
 
+  private isSensitiveResponseKey(key: string): boolean {
+    const trimmed = String(key || '').trim();
+    if (!trimmed) return false;
+    if (this.sensitiveResponseKeys.has(trimmed)) return true;
+    return this.sensitiveResponseKeys.has(this.normalizeFieldAlias(trimmed));
+  }
+
+  private isSensitiveSchemaField(field: SchemaFieldRef): boolean {
+    const keys = [field.canonicalKey, field.fieldKey, field.name, ...field.dataKeys];
+    return keys.some((key) => this.isSensitiveResponseKey(key));
+  }
+
+  private stripSensitiveResponseFields(
+    context: DynamicSchemaContext,
+    response: Record<string, any>,
+  ): Record<string, any> {
+    const next = { ...response };
+
+    for (const key of Object.keys(next)) {
+      if (this.isSensitiveResponseKey(key)) {
+        delete next[key];
+      }
+    }
+
+    for (const field of context.schemaFields) {
+      if (this.isSensitiveSchemaField(field)) {
+        delete next[field.id];
+      }
+    }
+
+    return next;
+  }
+
   /**
    * Builds a response object keyed by stable field ids (fld_...). System field
    * values are supplied by canonical key in `systemValues`; the remaining custom
@@ -669,14 +778,23 @@ export class DynamicFieldsService {
 
     const fieldIdByCanonicalKey = context.fieldIdByCanonicalKey;
     if (!fieldIdByCanonicalKey || fieldIdByCanonicalKey.size === 0) {
-      return { ...filteredDynamicData, ...systemValues, ...meta };
+      return this.stripSensitiveResponseFields(context, {
+        ...filteredDynamicData,
+        ...systemValues,
+        ...meta,
+      });
     }
 
     const idKeyed: Record<string, any> = {};
     const consumedKeys = new Set<string>();
 
     for (const [canonicalKey, value] of Object.entries(systemValues)) {
-      const fieldId = fieldIdByCanonicalKey.get(canonicalKey);
+      if (this.isSensitiveResponseKey(canonicalKey)) continue;
+      const fieldId = this.resolveFieldIdForSystemValue(
+        canonicalKey,
+        fieldIdByCanonicalKey,
+        context.aliasToCanonicalMap,
+      );
       if (fieldId && !(fieldId in idKeyed)) idKeyed[fieldId] = value;
     }
 
@@ -713,7 +831,25 @@ export class DynamicFieldsService {
       idKeyed[key] = value;
     }
 
-    return { ...idKeyed, ...meta };
+    return this.stripSensitiveResponseFields(context, { ...idKeyed, ...meta });
+  }
+
+  /** Resolves a system-column key (e.g. phone_number) to its form field id. */
+  private resolveFieldIdForSystemValue(
+    systemKey: string,
+    fieldIdByCanonicalKey: Map<string, string>,
+    aliasToCanonicalMap: Map<string, string>,
+  ): string | undefined {
+    const direct = fieldIdByCanonicalKey.get(systemKey);
+    if (direct) return direct;
+
+    for (const [alias, canonical] of aliasToCanonicalMap.entries()) {
+      if (canonical !== systemKey) continue;
+      const fieldId = fieldIdByCanonicalKey.get(alias) || fieldIdByCanonicalKey.get(canonical);
+      if (fieldId) return fieldId;
+    }
+
+    return undefined;
   }
 
   async loadDynamicRows(

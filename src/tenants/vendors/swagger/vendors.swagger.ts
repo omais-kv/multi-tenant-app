@@ -19,6 +19,7 @@ export const TenantVendorsSwagger = {
             summary: 'Create vendor example',
             value: {
               vendor_name: 'Fresh Foods Supplier',
+              is_active: true,
               address: '250 Market Street',
               country_id: 1,
               state_id: 1,
@@ -118,6 +119,13 @@ export const TenantVendorsSwagger = {
         type: Number,
         example: 5301,
         description: 'Filter by city ID.',
+      }),
+      ApiQuery({
+        name: 'is_active',
+        required: false,
+        type: Boolean,
+        example: true,
+        description: 'Filter by Active toggle (true = active, false = inactive).',
       }),
       ApiQuery({
         name: 'limit',

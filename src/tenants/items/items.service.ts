@@ -1,8 +1,18 @@
-import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
-import { DataSource, Repository } from 'typeorm';
+import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { DataSource, In, Repository } from 'typeorm';
 import { TenantAbstractService } from '../../common/abstract';
 import { Item } from './entities';
+import { ReportingCategory } from '../reporting-categories/entities';
 import { DynamicFieldsService, DynamicSchemaContext } from '../form-builder/services';
+import { DataCollectionTemplate } from '../data-collection/entities';
+import { templateSchemaContainsReference } from '../../common/utils/template-reference.util';
+
+const REPORTING_CATEGORY_PAYLOAD_KEYS = [
+  'reporting_group',
+  'reportingCategoryIds',
+  'reporting_category_ids',
+  'reporting_category_id',
+] as const;
 
 @Injectable()
 export class ItemsService extends TenantAbstractService<Item> {
@@ -11,11 +21,16 @@ export class ItemsService extends TenantAbstractService<Item> {
   private readonly fallbackSystemFieldKeys = new Set([
     'id',
     'item_name',
+    'is_active',
     'created_at',
     'updated_at',
     'created_by',
     'updated_by',
   ]);
+
+  private readonly relationFieldAliases: Record<string, string> = {
+    isActive: 'is_active',
+  };
 
   private readonly ignoredPayloadKeys = new Set([
     'id',
@@ -49,6 +64,7 @@ export class ItemsService extends TenantAbstractService<Item> {
   private getContext(req: any): Promise<DynamicSchemaContext> {
     return this.dynamicFields.getSchemaContext(req, this.moduleSlug, {
       fallbackSystemFieldKeys: this.fallbackSystemFieldKeys,
+      relationFieldAliases: this.relationFieldAliases,
     });
   }
 
@@ -102,6 +118,88 @@ export class ItemsService extends TenantAbstractService<Item> {
     ) {
       item.itemName = String(staticPayload.item_name).trim();
     }
+
+    // Active toggle: new items default to active; updates only change it when sent.
+    const isActive = this.dynamicFields.parseBooleanFlag(staticPayload.is_active);
+    if (isActive !== undefined) {
+      item.isActive = isActive;
+    } else if (isCreate) {
+      item.isActive = true;
+    }
+  }
+
+  /**
+   * Form field `reporting_group` is a reporting *category* id (see module-seeds).
+   * Returns undefined when the payload did not include a reporting assignment key.
+   */
+  private extractReportingCategoryIds(payload: Record<string, any>): number[] | undefined {
+    const presentKey = REPORTING_CATEGORY_PAYLOAD_KEYS.find((key) =>
+      Object.prototype.hasOwnProperty.call(payload, key),
+    );
+    if (!presentKey) return undefined;
+
+    const raw = payload[presentKey];
+    if (raw === null || raw === undefined || raw === '') return [];
+
+    const values = Array.isArray(raw) ? raw : [raw];
+    return [
+      ...new Set(
+        values
+          .map((value) => {
+            if (value && typeof value === 'object' && 'id' in value) {
+              return Number((value as { id: unknown }).id);
+            }
+            return Number(value);
+          })
+          .filter((id) => Number.isFinite(id) && id > 0),
+      ),
+    ];
+  }
+
+  private async resolveReportingCategories(
+    req: any,
+    categoryIds: number[],
+  ): Promise<ReportingCategory[]> {
+    if (!categoryIds.length) return [];
+
+    const categoryRepo = req.tenantConnection.getRepository(ReportingCategory) as Repository<ReportingCategory>;
+    const categories = await categoryRepo.findBy({ id: In(categoryIds) });
+
+    if (categories.length !== categoryIds.length) {
+      const found = new Set(categories.map((category) => category.id));
+      const missing = categoryIds.filter((id) => !found.has(id));
+      throw new BadRequestException(
+        `Reporting categor${missing.length === 1 ? 'y' : 'ies'} not found: ${missing.join(', ')}`,
+      );
+    }
+
+    return categories;
+  }
+
+  /**
+   * Prefer M2M assignment over stale dynamic `reporting_group` (e.g. after unassign from category).
+   */
+  private applyReportingGroupFromRelations(
+    dynamicData: Record<string, any>,
+    item: Item,
+    context: DynamicSchemaContext,
+  ): Record<string, any> {
+    if (!item.reportingCategories) return dynamicData;
+
+    const fieldId =
+      context.fieldIdByCanonicalKey.get('reporting_group') ||
+      this.dynamicFields.resolveFieldIdForDataKey(context, 'reporting_group');
+    if (!fieldId) return dynamicData;
+
+    const next = { ...dynamicData };
+    const categoryId = item.reportingCategories[0]?.id ?? null;
+    if (categoryId === null) {
+      delete next[fieldId];
+      delete next.reporting_group;
+    } else {
+      next[fieldId] = categoryId;
+    }
+    return next;
   }
 
   private buildItemResponse(
@@ -109,12 +207,17 @@ export class ItemsService extends TenantAbstractService<Item> {
     dynamicData: Record<string, any>,
     context: DynamicSchemaContext,
   ): Record<string, any> {
+    const resolvedDynamic = this.applyReportingGroupFromRelations(dynamicData, item, context);
     return this.dynamicFields.buildResponse(
       context,
-      { item_name: item.itemName },
-      dynamicData,
+      { item_name: item.itemName, is_active: item.isActive ?? true },
+      resolvedDynamic,
       {
         id: item.id,
+        // Dropdown optionSource uses labelKey: 'name'.
+        name: item.itemName,
+        // Flat flag so dropdown/lookup consumers can hide inactive records client-side.
+        is_active: item.isActive ?? true,
         created_at: item.createdAt,
         updated_at: item.updatedAt,
       },
@@ -148,9 +251,16 @@ export class ItemsService extends TenantAbstractService<Item> {
         context,
       ));
 
+      const reportingCategoryIds = this.extractReportingCategoryIds(normalized);
+      const reportingCategories =
+        reportingCategoryIds !== undefined
+          ? await this.resolveReportingCategories(req, reportingCategoryIds)
+          : undefined;
+
       const entity = repo.create({
         createdBy: this.coerceId(body.createdBy) ?? actor,
         updatedBy: this.coerceId(body.updatedBy) ?? actor,
+        ...(reportingCategories !== undefined ? { reportingCategories } : {}),
       });
       this.applyStaticPayloadToItem(entity, staticPayload, true);
       const saved = await repo.save(entity);
@@ -186,12 +296,17 @@ export class ItemsService extends TenantAbstractService<Item> {
       const repo = this.getRepo(req);
       const actor = this.getActorId(req);
 
-      const entity = await repo.findOne({ where: { id } as any });
+      const normalized = this.dynamicFields.resolvePayloadAliases(body, context.aliasToCanonicalMap, context);
+      const reportingCategoryIds = this.extractReportingCategoryIds(normalized);
+
+      const entity = await repo.findOne({
+        where: { id } as any,
+        relations: reportingCategoryIds !== undefined ? ['reportingCategories'] : [],
+      });
       if (!entity) {
         throw new NotFoundException(`Item with ID ${id} not found`);
       }
 
-      const normalized = this.dynamicFields.resolvePayloadAliases(body, context.aliasToCanonicalMap, context);
       let { staticPayload, dynamicPayload } = this.dynamicFields.splitPayload(
         normalized,
         context.systemFieldKeys,
@@ -208,6 +323,10 @@ export class ItemsService extends TenantAbstractService<Item> {
       this.applyStaticPayloadToItem(entity, staticPayload, false);
       const updatedBy = this.coerceId(body.updatedBy) ?? actor;
       if (updatedBy !== null) entity.updatedBy = updatedBy;
+
+      if (reportingCategoryIds !== undefined) {
+        entity.reportingCategories = await this.resolveReportingCategories(req, reportingCategoryIds);
+      }
 
       const saved = await repo.save(entity);
 
@@ -239,6 +358,23 @@ export class ItemsService extends TenantAbstractService<Item> {
     }
   }
 
+  /**
+   * Loads the item <-> reporting category M2M for list rows so the default Reporting Group
+   * field shows the assigned category (same as findOne), without changing the row query itself.
+   */
+  private async loadReportingCategoriesFor(repo: Repository<Item>, items: Item[]): Promise<void> {
+    const ids = items.map((item) => item.id).filter((id) => id !== undefined && id !== null);
+    if (!ids.length) return;
+    const withCategories = await repo.find({
+      where: { id: In(ids) } as any,
+      relations: ['reportingCategories'],
+    });
+    const byId = new Map(withCategories.map((item) => [item.id, item.reportingCategories || []]));
+    for (const item of items) {
+      item.reportingCategories = byId.get(item.id) ?? [];
+    }
+  }
+
   async paginate(req: any, page = 1, relations: string[] = [], limit?: number): Promise<any> {
     try {
       const repo = this.getRepo(req);
@@ -252,6 +388,7 @@ export class ItemsService extends TenantAbstractService<Item> {
       }
 
       const [data, total] = await repo.findAndCount(queryOptions);
+      await this.loadReportingCategoriesFor(repo, data);
       const context = await this.getContext(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(
         req,
@@ -279,7 +416,10 @@ export class ItemsService extends TenantAbstractService<Item> {
   async findOne(req: any, id: number): Promise<any> {
     try {
       const repo = this.getRepo(req);
-      const entity = await repo.findOne({ where: { id } as any });
+      const entity = await repo.findOne({
+        where: { id } as any,
+        relations: ['reportingCategories'],
+      });
       if (!entity) {
         throw new NotFoundException(`Item with ID ${id} not found`);
       }
@@ -327,6 +467,11 @@ export class ItemsService extends TenantAbstractService<Item> {
         const canonicalKey = this.dynamicFields.resolveCanonicalKey(context, key);
         if (canonicalKey === 'item_name') {
           qb.andWhere('item.itemName ILIKE :item_name', { item_name: `%${value}%` });
+        } else if (canonicalKey === 'is_active') {
+          const isActive = this.dynamicFields.parseBooleanFlag(value);
+          if (isActive !== undefined) {
+            qb.andWhere('item.isActive = :isActive', { isActive });
+          }
         } else {
           trueDynamicFilters[key] = value;
         }
@@ -341,6 +486,7 @@ export class ItemsService extends TenantAbstractService<Item> {
       }
 
       const items = await qb.orderBy('item.id', 'DESC').take(take).getMany();
+      await this.loadReportingCategoriesFor(repo, items);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(
         req,
         context.moduleId,
@@ -357,12 +503,14 @@ export class ItemsService extends TenantAbstractService<Item> {
         data,
       };
     } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       console.error('Item search failed:', error);
       throw new InternalServerErrorException(`Failed to search items: ${(error as Error).message}`);
     }
   }
 
   async delete(req: any, id: number): Promise<any> {
+    await this.assertNotLinkedToTemplates(req, [id], false);
     const context = await this.getContext(req);
     const result = await super.delete(req, id);
     await this.dynamicFields.deleteDynamicRow(req, context.moduleId, id);
@@ -370,6 +518,8 @@ export class ItemsService extends TenantAbstractService<Item> {
   }
 
   async bulkDelete(req: any, ids: number[]): Promise<any> {
+    const uniqueIds = [...new Set(ids.map((id) => Number(id)).filter((id) => Number.isFinite(id)))];
+    await this.assertNotLinkedToTemplates(req, uniqueIds, true);
     const context = await this.getContext(req);
     const result = await super.bulkDelete(req, ids);
     for (const id of result.data.deletedIds as number[]) {
@@ -382,5 +532,71 @@ export class ItemsService extends TenantAbstractService<Item> {
     if (value === undefined || value === null || value === '') return null;
     const num = Number(value);
     return Number.isFinite(num) ? num : null;
+  }
+
+  private normalizeTemplateId(value: unknown): number | null {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string' && value.trim() !== '') {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    if (value && typeof value === 'object') {
+      return this.normalizeTemplateId((value as any).id);
+    }
+    return null;
+  }
+
+  private templateSchemaContainsItem(value: unknown, itemIds: Set<number>, visited = new Set<object>()): boolean {
+    if (value === null || value === undefined) return false;
+    if (Array.isArray(value)) {
+      return value.some((child) => this.templateSchemaContainsItem(child, itemIds, visited));
+    }
+    if (typeof value !== 'object') return false;
+    if (visited.has(value as object)) return false;
+    visited.add(value as object);
+
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      const normalizedKey = key.replace(/[_-]/g, '').toLowerCase();
+      if (
+        normalizedKey === 'optionsource' &&
+        typeof child === 'object' &&
+        child !== null &&
+        String((child as any).endpoint || '').toLowerCase() === 'items'
+      ) {
+        const field = value as Record<string, unknown>;
+        for (const selectedKey of ['value', 'selectedValue', 'defaultValue']) {
+          const selected = field[selectedKey];
+          const candidates = Array.isArray(selected) ? selected : [selected];
+          if (candidates.some((candidate) => {
+            const id = this.normalizeTemplateId(candidate);
+            return id !== null && itemIds.has(id);
+          })) return true;
+        }
+      }
+
+      if (['item', 'items', 'itemid', 'itemids', 'catalogitems'].includes(normalizedKey)) {
+        const candidates = Array.isArray(child) ? child : [child];
+        if (candidates.some((candidate) => {
+          const id = this.normalizeTemplateId(candidate);
+          return id !== null && itemIds.has(id);
+        })) return true;
+      }
+      if (this.templateSchemaContainsItem(child, itemIds, visited)) return true;
+    }
+    return false;
+  }
+
+  private async assertNotLinkedToTemplates(req: any, itemIds: number[], isBulk: boolean): Promise<void> {
+    if (!itemIds.length) return;
+    const templateRepo = req.tenantConnection.getRepository(DataCollectionTemplate) as Repository<DataCollectionTemplate>;
+    const templates = await templateRepo.find({ select: ['id', 'schema'] });
+    const ids = new Set(itemIds);
+    if (templates.some((template) => templateSchemaContainsReference(template.schema, 'items', itemIds))) {
+      throw new ConflictException(
+        isBulk
+          ? 'These items cannot be deleted because they are linked to the Form Templates. Please remove the items from templates first.'
+          : 'This item cannot be deleted because it is linked to the Form Template. Please remove this item from template first.',
+      );
+    }
   }
 }

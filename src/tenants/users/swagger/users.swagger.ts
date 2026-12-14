@@ -36,6 +36,7 @@ export const TenantUsersSwagger = {
               email: 'admin@brian.com',
               phone: null,
               phone_number: null,
+              timezone: 'Asia/Karachi',
               role: { id: 1, name: 'Admin' },
               account_type: 'Admin',
               job_position: null,
@@ -55,17 +56,18 @@ export const TenantUsersSwagger = {
       ApiOperation({
         summary: 'Update current tenant profile',
         description:
-          'Updates first_name / last_name (or name) and phone for the logged-in user. Email and role are read-only and ignored if sent.',
+          'Updates first_name / last_name (or name), phone, and workspace timezone for the logged-in user. Email and role are read-only and ignored if sent. `timezone` is stored on the tenant org (IANA name from GET /timezones).',
       }),
       ApiBody({
         type: UpdateTenantProfileDto,
         examples: {
           valid: {
-            summary: 'Update name and phone',
+            summary: 'Update name, phone, and timezone',
             value: {
               first_name: 'brian',
               last_name: 'Smith',
               phone: '+1 555 0100',
+              timezone: 'Asia/Karachi',
             },
           },
         },
@@ -87,6 +89,7 @@ export const TenantUsersSwagger = {
               email: 'admin@brian.com',
               phone: '+1 555 0100',
               phone_number: '+1 555 0100',
+              timezone: 'Asia/Karachi',
               role: { id: 1, name: 'Admin' },
               account_type: 'Admin',
               job_position: null,
@@ -104,7 +107,7 @@ export const TenantUsersSwagger = {
       ApiOperation({
         summary: 'Create tenant user',
         description:
-          'Creates a new user in the current tenant database using the active form-builder schema. Custom fields are allowed and stored dynamically.',
+          'Creates a new user in the current tenant database using the active form-builder schema. Custom fields are allowed and stored dynamically. A login credentials email (same layout as Tenant account ready) is sent to the user email when a password is provided.',
       }),
       ApiBody({
         schema: {
@@ -117,6 +120,7 @@ export const TenantUsersSwagger = {
             password_confirm: { type: 'string', example: 'StrongPass123!' },
             role_id: { type: 'number', example: 1 },
             job_position_id: { type: 'number', example: 2 },
+            is_active: { type: 'boolean', example: true, description: 'Active toggle. Defaults to true.' },
           },
         },
         examples: {
@@ -129,6 +133,7 @@ export const TenantUsersSwagger = {
               password_confirm: 'StrongPass123!',
               role_id: 1,
               job_position_id: 2,
+              is_active: true,
             },
           },
         },
@@ -197,6 +202,13 @@ export const TenantUsersSwagger = {
         type: Number,
         example: 1,
         description: 'Filter by role ID.',
+      }),
+      ApiQuery({
+        name: 'is_active',
+        required: false,
+        type: Boolean,
+        example: true,
+        description: 'Filter by Active toggle (true = active, false = inactive).',
       }),
       ApiQuery({
         name: 'custom',
@@ -291,6 +303,7 @@ export const TenantUsersSwagger = {
             password_confirm: { type: 'string', example: 'StrongPass123!' },
             role_id: { type: 'number', example: 1 },
             job_position_id: { type: 'number', example: 2 },
+            is_active: { type: 'boolean', example: false, description: 'Active toggle. Only changed when sent.' },
           },
         },
         examples: {
@@ -355,7 +368,7 @@ export const TenantUsersSwagger = {
       ApiOperation({
         summary: 'Send tenant user credentials',
         description:
-          'Sends login credentials (email + provided password) to the specified recipient email. The user password in the database is NOT changed.',
+          'Sends login credentials (email + password) using the same Tenant account ready email layout. The user password in the database is NOT changed.',
       }),
       ApiParam({
         name: 'id',

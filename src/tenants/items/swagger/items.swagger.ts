@@ -16,6 +16,9 @@ export const TenantItemsSwagger = {
             summary: 'Create item',
             value: {
               item_name: 'Beef Sirloin',
+              is_active: true,
+              vendor_id: 3,
+              reporting_group: 7,
               createdBy: 1,
               updatedBy: 1,
             },
@@ -38,6 +41,13 @@ export const TenantItemsSwagger = {
     applyDecorators(
       ApiOperation({ summary: 'Search items', description: 'Filters items by item_name.' }),
       ApiQuery({ name: 'item_name', required: false, type: String, example: 'Orange' }),
+      ApiQuery({
+        name: 'is_active',
+        required: false,
+        type: Boolean,
+        example: true,
+        description: 'Filter by Active toggle (true = active, false = inactive).',
+      }),
       ApiQuery({ name: 'limit', required: false, type: Number, example: 15 }),
       ApiResponse({ status: 200, description: 'Matching items fetched successfully.' }),
     ),
@@ -61,6 +71,7 @@ export const TenantItemsSwagger = {
             summary: 'Update item',
             value: {
               item_name: 'Beef Tenderloin',
+              reporting_group: 7,
               updatedBy: 2,
             },
           },

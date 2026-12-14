@@ -9,6 +9,7 @@ import {JobPosition} from '../master/job-position/entities';
 import {City} from '../master/cities/entities';
 import {Country} from '../master/countries/entities';
 import {State} from '../master/states/entities';
+import {Timezone} from '../master/timezones/entities';
 import {
   EmailLog,
   EmailTemplate,
@@ -21,7 +22,12 @@ import {
   PasswordResetToken,
   RefreshToken,
 } from '../master/auth/entities';
-import { Invoice, Plan, Subscription } from '../master/billing/entities';
+import {  
+  Invoice,
+  Plan,
+  Subscription,
+  WebsiteSignup,
+} from '../master/billing/entities';
 
 @Global()
 @Module({
@@ -36,6 +42,7 @@ import { Invoice, Plan, Subscription } from '../master/billing/entities';
       City,
       Country,
       State,
+      Timezone,
       EmailTemplate,
       EmailTemplateRecipient,
       GlobalMailSetting,
@@ -47,6 +54,7 @@ import { Invoice, Plan, Subscription } from '../master/billing/entities';
       Plan,
       Subscription,
       Invoice,
+      WebsiteSignup,
     ]),
   ],
   exports: [TypeOrmModule],

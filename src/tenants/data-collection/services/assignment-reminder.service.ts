@@ -1,19 +1,25 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+// Re-enable with Assignment Due Reminder cron/emails:
+// import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, In, LessThanOrEqual, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
+// Re-enable with Assignment Due Reminder emails:
+// import { Between, In, LessThanOrEqual, Repository } from 'typeorm';
 import { Tenant } from '../../../master/tenants/entities';
 import { TenantsService } from '../../../master/tenants/tenants.service';
 import {
   AssignmentStatus,
   DataCollectionAssignment,
-  DataCollectionTemplate,
+  // DataCollectionTemplate,
+  // TemplateStatus,
 } from '../entities';
-import { WorkflowActionsService } from './workflow-actions.service';
+import { TemplatesService } from './templates.service';
+// import { WorkflowActionsService } from './workflow-actions.service';
 
 /**
- * Hourly job: mark overdue assignments and email assignees whose work is due today
- * (or already overdue and still open).
+ * Assignment due reminders temporarily disabled (were sending too many emails).
+ * Nest hourly cron and reminder email sending are commented out.
+ * Overdue marking + expired-template deactivation still run.
  */
 @Injectable()
 export class AssignmentReminderService {
@@ -24,25 +30,34 @@ export class AssignmentReminderService {
     @InjectRepository(Tenant)
     private readonly tenantRepo: Repository<Tenant>,
     private readonly tenantsService: TenantsService,
-    private readonly workflowActions: WorkflowActionsService,
+    private readonly templatesService: TemplatesService,
+    // private readonly workflowActions: WorkflowActionsService,
   ) {}
 
-  @Cron(CronExpression.EVERY_HOUR)
-  async handleHourlyReminders() {
-    if (process.env.DC_ASSIGNMENT_REMINDERS_ENABLED === 'false') {
-      return;
-    }
-    await this.runForAllTenants();
-  }
+  // Temporarily disabled: hourly Assignment Due Reminder cron.
+  // @Cron(CronExpression.EVERY_HOUR)
+  // async handleHourlyReminders() {
+  //   if (process.env.DC_ASSIGNMENT_REMINDERS_ENABLED === 'false') {
+  //     return;
+  //   }
+  //   await this.runForAllTenants();
+  // }
 
   async runForAllTenants(): Promise<{
     tenantsProcessed: number;
     remindersSent: number;
     overdueMarked: number;
+    templatesDeactivated: number;
     errors: string[];
   }> {
     if (this.running) {
-      return { tenantsProcessed: 0, remindersSent: 0, overdueMarked: 0, errors: ['Already running'] };
+      return {
+        tenantsProcessed: 0,
+        remindersSent: 0,
+        overdueMarked: 0,
+        templatesDeactivated: 0,
+        errors: ['Already running'],
+      };
     }
 
     this.running = true;
@@ -50,6 +65,7 @@ export class AssignmentReminderService {
     let tenantsProcessed = 0;
     let remindersSent = 0;
     let overdueMarked = 0;
+    let templatesDeactivated = 0;
 
     try {
       const tenants = await this.tenantRepo.find();
@@ -59,6 +75,7 @@ export class AssignmentReminderService {
           tenantsProcessed += 1;
           remindersSent += result.remindersSent;
           overdueMarked += result.overdueMarked;
+          templatesDeactivated += result.templatesDeactivated;
         } catch (error) {
           const message = `Tenant ${tenant.subdomain}: ${(error as Error).message}`;
           this.logger.error(message);
@@ -70,24 +87,33 @@ export class AssignmentReminderService {
     }
 
     this.logger.log(
-      `DC reminders complete: tenants=${tenantsProcessed}, sent=${remindersSent}, overdue=${overdueMarked}, errors=${errors.length}`,
+      `DC reminders complete: tenants=${tenantsProcessed}, sent=${remindersSent}, overdue=${overdueMarked}, templatesDeactivated=${templatesDeactivated}, errors=${errors.length}`,
     );
 
-    return { tenantsProcessed, remindersSent, overdueMarked, errors };
+    return { tenantsProcessed, remindersSent, overdueMarked, templatesDeactivated, errors };
   }
 
-  async runForTenant(tenant: Tenant): Promise<{ remindersSent: number; overdueMarked: number }> {
+  async runForTenant(tenant: Tenant): Promise<{
+    remindersSent: number;
+    overdueMarked: number;
+    templatesDeactivated: number;
+  }> {
     const connection = await this.tenantsService.getTenantConnection(tenant.subdomain);
     const req = {
-      tenantId: String(tenant.id),
+      tenantId: tenant.subdomain,
       tenantConnection: connection,
       tenant,
     };
 
     const assignmentRepo = connection.getRepository(DataCollectionAssignment);
-    const templateRepo = connection.getRepository(DataCollectionTemplate);
+    // const templateRepo = connection.getRepository(DataCollectionTemplate);
 
     const now = new Date();
+    // Overdue after the due UTC calendar day ends (midnight and timed slots alike).
+    // Timed tasks unlock at dueAt in the employee portal; same-day completion stays pending.
+    const startOfToday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    // const endOfToday = new Date(startOfToday.getTime() + 24 * 60 * 60 * 1000 - 1);
+
     const overdueResult = await assignmentRepo
       .createQueryBuilder()
       .update(DataCollectionAssignment)
@@ -95,55 +121,85 @@ export class AssignmentReminderService {
       .where('status IN (:...statuses)', {
         statuses: [AssignmentStatus.PENDING, AssignmentStatus.IN_PROGRESS],
       })
-      .andWhere('due_at < :now', { now })
+      .andWhere('due_at < :startOfToday', { startOfToday })
       .execute();
 
-    const startOfToday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const endOfToday = new Date(startOfToday.getTime() + 24 * 60 * 60 * 1000 - 1);
+    // Heal rows marked overdue too early (still due today or later).
+    await assignmentRepo
+      .createQueryBuilder()
+      .update(DataCollectionAssignment)
+      .set({ status: AssignmentStatus.IN_PROGRESS })
+      .where('status = :status', { status: AssignmentStatus.OVERDUE })
+      .andWhere('due_at >= :startOfToday', { startOfToday })
+      .andWhere('updated_at > created_at')
+      .execute();
 
-    const dueToday = await assignmentRepo.find({
-      where: [
-        {
-          status: In([AssignmentStatus.PENDING, AssignmentStatus.IN_PROGRESS, AssignmentStatus.OVERDUE]),
-          dueAt: Between(startOfToday, endOfToday),
-        },
-        {
-          status: AssignmentStatus.OVERDUE,
-          dueAt: LessThanOrEqual(endOfToday),
-        },
-      ],
-    });
+    await assignmentRepo
+      .createQueryBuilder()
+      .update(DataCollectionAssignment)
+      .set({ status: AssignmentStatus.PENDING })
+      .where('status = :status', { status: AssignmentStatus.OVERDUE })
+      .andWhere('due_at >= :startOfToday', { startOfToday })
+      .execute();
 
-    // Dedupe by id (OVERDUE + dueToday overlap)
-    const byId = new Map<number, DataCollectionAssignment>();
-    for (const row of dueToday) byId.set(row.id, row);
+    // Temporarily disabled: Assignment Due Reminder emails were sending too many messages.
+    // Overdue status updates above still run; re-enable the block below when ready.
+    // const dueToday = await assignmentRepo.find({
+    //   where: [
+    //     {
+    //       status: In([AssignmentStatus.PENDING, AssignmentStatus.IN_PROGRESS, AssignmentStatus.OVERDUE]),
+    //       dueAt: Between(startOfToday, endOfToday),
+    //     },
+    //     {
+    //       status: AssignmentStatus.OVERDUE,
+    //       dueAt: LessThanOrEqual(endOfToday),
+    //     },
+    //   ],
+    // });
+    //
+    // // Dedupe by id (OVERDUE + dueToday overlap)
+    // const byId = new Map<number, DataCollectionAssignment>();
+    // for (const row of dueToday) byId.set(row.id, row);
+    //
+    // let remindersSent = 0;
+    // for (const assignment of byId.values()) {
+    //   if (!assignment.assigneeUserId) continue;
+    //
+    //   const [assignee] = await this.workflowActions.resolveUsersByIds(req, [
+    //     assignment.assigneeUserId,
+    //   ]);
+    //   if (!assignee?.email) continue;
+    //
+    //   const template = await templateRepo.findOne({ where: { id: assignment.templateId } });
+    //   if (
+    //     !template ||
+    //     template.deletedAt ||
+    //     template.status === TemplateStatus.ARCHIVED ||
+    //     !template.isActive
+    //   ) {
+    //     continue;
+    //   }
+    //
+    //   const result = await this.workflowActions.sendAssignmentDueReminder(req, {
+    //     assignmentId: assignment.id,
+    //     templateName: template.name || `Template #${assignment.templateId}`,
+    //     dueAt: assignment.dueAt,
+    //     status: assignment.status,
+    //     recipient: assignee,
+    //   });
+    //
+    //   if (result.status === 'sent' || result.status === 'queued') {
+    //     remindersSent += 1;
+    //   }
+    // }
 
-    let remindersSent = 0;
-    for (const assignment of byId.values()) {
-      if (!assignment.assigneeUserId) continue;
-
-      const [assignee] = await this.workflowActions.resolveUsersByIds(req, [
-        assignment.assigneeUserId,
-      ]);
-      if (!assignee?.email) continue;
-
-      const template = await templateRepo.findOne({ where: { id: assignment.templateId } });
-      const result = await this.workflowActions.sendAssignmentDueReminder(req, {
-        assignmentId: assignment.id,
-        templateName: template?.name || `Template #${assignment.templateId}`,
-        dueAt: assignment.dueAt,
-        status: assignment.status,
-        recipient: assignee,
-      });
-
-      if (result.status === 'sent' || result.status === 'queued') {
-        remindersSent += 1;
-      }
-    }
+    const remindersSent = 0;
+    const templatesDeactivated = await this.templatesService.deactivateExpiredTemplates(req);
 
     return {
       remindersSent,
       overdueMarked: overdueResult.affected ?? 0,
+      templatesDeactivated,
     };
   }
 }

@@ -10,6 +10,7 @@ import {
   AssignmentsController,
   SubmissionsController,
   DataCollectionCronController,
+  ManagerReportController,
 } from './controllers';
 import {
   TemplatesService,
@@ -17,8 +18,11 @@ import {
   FrequencyService,
   AssignmentsService,
   SubmissionsService,
+  SubmissionFlagsService,
   WorkflowActionsService,
   AssignmentReminderService,
+  WorkflowRuleEngineService,
+  ManagerReportService,
 } from './services';
 import { CronSecretGuard, DataCollectionPermissionsGuard } from './guards';
 
@@ -35,6 +39,7 @@ import { CronSecretGuard, DataCollectionPermissionsGuard } from './guards';
     AssignmentsController,
     SubmissionsController,
     DataCollectionCronController,
+    ManagerReportController,
   ],
   providers: [
     TemplatesService,
@@ -42,8 +47,11 @@ import { CronSecretGuard, DataCollectionPermissionsGuard } from './guards';
     FrequencyService,
     AssignmentsService,
     SubmissionsService,
+    SubmissionFlagsService,
     WorkflowActionsService,
     AssignmentReminderService,
+    WorkflowRuleEngineService,
+    ManagerReportService,
     DataCollectionPermissionsGuard,
     CronSecretGuard,
   ],
@@ -53,7 +61,10 @@ import { CronSecretGuard, DataCollectionPermissionsGuard } from './guards';
     FrequencyService,
     AssignmentsService,
     SubmissionsService,
+    SubmissionFlagsService,
     AssignmentReminderService,
+    WorkflowRuleEngineService,
+    ManagerReportService,
   ],
 })
 export class DataCollectionModule {}

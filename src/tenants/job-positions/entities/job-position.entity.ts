@@ -2,12 +2,15 @@ import {
     Column,
     CreateDateColumn,
     Entity,
+    JoinColumn,
     JoinTable,
     ManyToMany,
+    ManyToOne,
     PrimaryGeneratedColumn,
     UpdateDateColumn,
 } from 'typeorm';
 import {Permission} from '../../permission/entities';
+import {Department} from '../../departments/entities';
 
 @Entity('job_positions')
 export class JobPosition {
@@ -19,6 +22,15 @@ export class JobPosition {
 
     @Column('text', {nullable: true})
     description: string | null;
+
+    /** Optional department this job position belongs to (Departments module). */
+    @Column({name: 'department_id', type: 'int', nullable: true})
+    departmentId: number | null;
+
+    /** RESTRICT keeps a department from being deleted while job positions still use it. */
+    @ManyToOne(() => Department, {nullable: true, onDelete: 'RESTRICT'})
+    @JoinColumn({name: 'department_id'})
+    department: Department | null;
 
     @ManyToMany(() => Permission)
     @JoinTable({

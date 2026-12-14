@@ -56,8 +56,18 @@ describe('DynamicFieldsService', () => {
       expect(service.hasPresentValue(0)).toBe(true);
     });
 
-    it('returns true for objects', () => {
-      expect(service.hasPresentValue({})).toBe(true);
+    it('returns false for empty objects', () => {
+      expect(service.hasPresentValue({})).toBe(false);
+    });
+
+    it('returns true for non-empty non-image objects', () => {
+      expect(service.hasPresentValue({ label: 'x' })).toBe(true);
+    });
+
+    it('treats image upload meta without url/path/key as empty', () => {
+      expect(service.hasPresentValue({ url: null })).toBe(false);
+      expect(service.hasPresentValue({ url: '' })).toBe(false);
+      expect(service.hasPresentValue({ url: '/uploads/a.png' })).toBe(true);
     });
   });
 
@@ -314,6 +324,73 @@ describe('DynamicFieldsService', () => {
       expect(result.fld_1).toBe('John');
       expect(result.id).toBe(1);
     });
+
+    it('maps system column keys to form field ids via relation aliases', () => {
+      const context = {
+        fieldIdByCanonicalKey: new Map([['phoneNumber', 'fld_phone']]),
+        systemFieldKeys: new Set(['phone_number']),
+        aliasToCanonicalMap: new Map([['phoneNumber', 'phone_number']]),
+        schemaFields: [
+          {
+            id: 'fld_phone',
+            fieldKey: 'phoneNumber',
+            canonicalKey: 'phoneNumber',
+            name: 'phone_number',
+            isSystemField: false,
+            dataKeys: ['phoneNumber', 'phone_number', 'fld_phone'],
+          },
+        ],
+        fieldIdSet: new Set(['fld_phone']),
+        identityKeyOwner: new Map(),
+      } as any;
+
+      const result = service.buildResponse(
+        context,
+        { phone_number: '03102135074' },
+        {},
+        { id: 3 },
+      );
+
+      expect(result.fld_phone).toBe('03102135074');
+      expect(result.id).toBe(3);
+    });
+
+    it('returns password field for edit but strips plain_password key', () => {
+      const context = {
+        fieldIdByCanonicalKey: new Map([
+          ['name', 'fld_name'],
+          ['password', 'fld_password'],
+        ]),
+        systemFieldKeys: new Set(['name', 'password']),
+        aliasToCanonicalMap: new Map(),
+        schemaFields: [
+          { id: 'fld_name', fieldKey: 'name', canonicalKey: 'name', name: 'name', isSystemField: true, dataKeys: [] },
+          {
+            id: 'fld_password',
+            fieldKey: 'password',
+            canonicalKey: 'password',
+            name: 'password',
+            isSystemField: true,
+            dataKeys: ['password'],
+          },
+        ],
+        fieldIdSet: new Set(['fld_name', 'fld_password']),
+        identityKeyOwner: new Map(),
+      } as any;
+
+      const result = service.buildResponse(
+        context,
+        { name: 'John', password: 'Secret123!', plain_password: 'Secret123!' },
+        { fld_password: 'Secret123!' },
+        { id: 1 },
+      );
+
+      expect(result.fld_name).toBe('John');
+      expect(result.fld_password).toBe('Secret123!');
+      expect(result.password).toBeUndefined();
+      expect(result.plain_password).toBeUndefined();
+      expect(result.id).toBe(1);
+    });
   });
 
   describe('loadDynamicRows', () => {
@@ -453,6 +530,69 @@ describe('DynamicFieldsService', () => {
 
       expect(result.moduleId).toBe(1);
       expect(result.formId).toBeNull();
+    });
+
+    it('remaps required relation aliases to canonical column keys', async () => {
+      const moduleRepo = { findOne: jest.fn().mockResolvedValue({ id: 1, slug: 'users' }) };
+      const formRepo = {
+        findOne: jest.fn().mockResolvedValue({
+          id: 2,
+          moduleId: 1,
+          autosaveSchema: {
+            fields: [
+              {
+                id: 'fld_role',
+                fieldKey: 'role',
+                label: 'Role',
+                name: 'role',
+                isSystemField: true,
+                isRequired: true,
+              },
+              {
+                id: 'fld_job',
+                fieldKey: 'jobPosition',
+                label: 'Job Position',
+                name: 'jobPosition',
+                isSystemField: true,
+                isRequired: true,
+              },
+            ],
+          },
+        }),
+        save: jest.fn().mockImplementation((form) => Promise.resolve(form)),
+      };
+      const versionRepo = { findOne: jest.fn().mockResolvedValue({ id: 3, isActive: true }) };
+      const req = {
+        tenantConnection: {
+          getRepository: jest.fn().mockImplementation((entity: any) => {
+            if (entity === DynamicModule) return moduleRepo;
+            if (entity === Form) return formRepo;
+            if (entity === FormVersion) return versionRepo;
+            return {};
+          }),
+        },
+      };
+
+      const result = await service.getSchemaContext(req, 'users', {
+        relationFieldAliases: {
+          role: 'role_id',
+          jobPosition: 'job_position_id',
+        },
+      });
+
+      expect(result.requiredFieldKeys.has('role')).toBe(false);
+      expect(result.requiredFieldKeys.has('jobPosition')).toBe(false);
+      expect(result.requiredFieldKeys.has('role_id')).toBe(true);
+      expect(result.requiredFieldKeys.has('job_position_id')).toBe(true);
+      expect(result.fieldLabels.get('role_id')).toBe('Role');
+      expect(result.fieldLabels.get('job_position_id')).toBe('Job Position');
+
+      const normalized = service.resolvePayloadAliases(
+        { fld_role: [1], fld_job: [2] },
+        result.aliasToCanonicalMap,
+        result,
+      );
+      expect(normalized).toEqual({ role_id: [1], job_position_id: [2] });
     });
   });
 });

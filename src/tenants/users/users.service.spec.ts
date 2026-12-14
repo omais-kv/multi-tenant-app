@@ -26,9 +26,28 @@ describe('UsersService dynamic fields', () => {
     sendTemplateMail: jest.fn().mockResolvedValue({ status: 'queued' }),
   } as unknown as MailService;
 
+  const permissionSessionSyncMock = {
+    syncUsers: jest.fn().mockResolvedValue(undefined),
+  };
+
+  const tenantsServiceMock = {
+    findOneFlexible: jest.fn().mockResolvedValue({ id: 1, timezone: 'Asia/Karachi' }),
+  };
+
+  const masterTenantRepoMock = {
+    update: jest.fn().mockResolvedValue({ affected: 1 }),
+  };
+
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new UsersService(dataSourceMock, mailServiceMock, dynamicFieldsService);
+    service = new UsersService(
+      dataSourceMock,
+      mailServiceMock,
+      dynamicFieldsService,
+      permissionSessionSyncMock as any,
+      tenantsServiceMock as any,
+      masterTenantRepoMock as any,
+    );
   });
 
   function buildReq(repos: Map<any, any>) {
@@ -170,6 +189,9 @@ describe('UsersService dynamic fields', () => {
     expect(result.data.department).toBe('Operations');
     expect(result.data.nickname).toBe('JD');
     expect(result.data.fld_test_name).toBe('John Doe');
+    expect(result.data.fld_test_password).toBe('Secret123!');
+    expect(result.data.password).toBeUndefined();
+    expect(result.credentialsEmail).toEqual({ sent: false, error: expect.any(String) });
     expect((mailServiceMock.sendTemplateMail as any)).not.toHaveBeenCalled();
   });
 
@@ -511,6 +533,158 @@ describe('UsersService dynamic fields', () => {
     expect(result.data.fld_test_email).toBe('john@kingdomvision.com');
   });
 
+  it('create returns phone number when form field key differs from users table column', async () => {
+    const moduleRepo = {
+      findOne: jest.fn().mockResolvedValue({ id: 10, slug: 'users' }),
+    };
+
+    const formRepo = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 20,
+        moduleId: 10,
+        autosaveSchema: {
+          fields: [
+            { id: 'fld_test_name', fieldKey: 'name', isSystemField: true, systemMappingKey: 'name', isRequired: true },
+            { id: 'fld_test_email', fieldKey: 'email', isSystemField: true, systemMappingKey: 'email', isRequired: true },
+            { id: 'fld_test_password', fieldKey: 'password', isSystemField: true, systemMappingKey: 'password', isRequired: true },
+            {
+              id: 'fld_test_phone',
+              name: 'phone_number',
+              fieldKey: 'phoneNumber',
+              label: 'Phone Number',
+              isSystemField: false,
+              dataKeys: ['phoneNumber', 'phone_number', 'fld_test_phone'],
+            },
+          ],
+        },
+      }),
+      save: jest.fn().mockImplementation((form) => Promise.resolve(form)),
+    };
+
+    const versionRepo = {
+      findOne: jest.fn().mockResolvedValue({ id: 30, isActive: true }),
+    };
+
+    const roleRepo = {
+      findOne: jest.fn().mockResolvedValue({ id: 1, name: 'Employee' }),
+    };
+
+    const userRepo = {
+      create: jest.fn().mockImplementation((payload) => ({ ...payload })),
+      save: jest.fn().mockImplementation(async (payload) => ({ id: 101, ...payload, phoneNumber: payload.phoneNumber ?? '03102135074' })),
+      findOne: jest
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 101,
+          name: 'Daniyal Shamsi',
+          email: 'daniyal.kv@gmail.com',
+          plainPassword: 'admin123',
+          password: 'hash',
+          phoneNumber: '03102135074',
+          role: { id: 1, name: 'Employee' },
+          isSystem: false,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }),
+    };
+
+    const dynamicRepo = {
+      findOne: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ moduleId: 10, entityId: 101, data: {} }),
+      create: jest.fn().mockImplementation((payload) => ({ ...payload })),
+      save: jest.fn().mockImplementation(async (payload) => payload),
+      delete: jest.fn(),
+      find: jest.fn(),
+    };
+
+    const repos = new Map<any, any>([
+      [User, userRepo],
+      [Role, roleRepo],
+      [DynamicModule, moduleRepo],
+      [Form, formRepo],
+      [FormVersion, versionRepo],
+      [EntityDynamicData, dynamicRepo],
+    ]);
+
+    const req = buildReq(repos);
+
+    const result = await service.create(req, {
+      name: 'Daniyal Shamsi',
+      email: 'daniyal.kv@gmail.com',
+      password: 'admin123',
+      password_confirm: 'admin123',
+      fld_test_phone: '03102135074',
+    });
+
+    expect(userRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phoneNumber: '03102135074',
+      }),
+    );
+    expect(result.data.fld_test_phone).toBe('03102135074');
+  });
+
+  it('sends employee account-ready credentials email when a user is created', async () => {
+    const { moduleRepo, formRepo, versionRepo } = buildSchemaRepos();
+    const roleRepo = { findOne: jest.fn().mockResolvedValue({ id: 1, name: 'Staff' }) };
+    const userRepo = {
+      findOne: jest
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 101,
+          name: 'John Doe',
+          email: 'john@kingdomvision.com',
+          role: { id: 1, name: 'Staff' },
+          isSystem: false,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }),
+      create: jest.fn().mockReturnValue({}),
+      save: jest.fn().mockImplementation(async (entity) => ({ id: 101, ...entity })),
+    };
+    const dynamicRepo = {
+      findOne: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockImplementation((payload) => ({ ...payload })),
+      save: jest.fn().mockImplementation(async (payload) => payload),
+      delete: jest.fn(),
+      find: jest.fn(),
+    };
+    const req = buildReq(
+      new Map<any, any>([
+        [User, userRepo],
+        [Role, roleRepo],
+        [DynamicModule, moduleRepo],
+        [Form, formRepo],
+        [FormVersion, versionRepo],
+        [EntityDynamicData, dynamicRepo],
+      ]),
+    );
+
+    const sendSpy = jest
+      .spyOn(service as any, 'sendEmployeeAccountReadyEmail')
+      .mockResolvedValue(undefined);
+
+    const result = await service.create(req, {
+      name: 'John Doe',
+      email: 'john@kingdomvision.com',
+      password: 'Secret123!',
+      password_confirm: 'Secret123!',
+      role_id: 1,
+    });
+
+    expect(sendSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientEmail: 'john@kingdomvision.com',
+        loginEmail: 'john@kingdomvision.com',
+        password: 'Secret123!',
+        tenantSlug: 'kingdomvision',
+      }),
+    );
+    expect(result.credentialsEmail).toEqual({ sent: true, error: null });
+    sendSpy.mockRestore();
+  });
+
   it('update merges new dynamic fields with existing dynamic data', async () => {
     const { moduleRepo, formRepo, versionRepo } = buildSchemaRepos();
 
@@ -609,6 +783,81 @@ describe('UsersService dynamic fields', () => {
     expect(result.data.legacy_tag).toBe('old-value');
     expect(result.data.employee_code).toBe('EMP-009');
     expect(result.data.emergency_contact).toBe('+1 999 111');
+    expect(permissionSessionSyncMock.syncUsers).not.toHaveBeenCalled();
+  });
+
+  it('update syncs session when job position changes', async () => {
+    const { moduleRepo, formRepo, versionRepo } = buildSchemaRepos();
+
+    const existingUser = {
+      id: 101,
+      name: 'John Doe',
+      email: 'john@acme.com',
+      plainPassword: 'Secret123!',
+      password: 'hash',
+      role: { id: 1, name: 'Admin' },
+      jobPosition: { id: 1, name: 'Old JP' },
+      isSystem: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const userRepo = {
+      findOne: jest
+        .fn()
+        .mockResolvedValueOnce({ ...existingUser })
+        .mockResolvedValueOnce({
+          ...existingUser,
+          jobPosition: { id: 2, name: 'New JP' },
+        }),
+      save: jest.fn().mockImplementation(async (payload) => payload),
+    };
+
+    const jobPositionRepo = {
+      findOne: jest.fn().mockResolvedValue({ id: 2, name: 'New JP' }),
+    };
+
+    const dynamicRepo = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 500,
+        moduleId: 10,
+        entityId: 101,
+        formVersionId: 30,
+        data: {},
+        updatedBy: null,
+      }),
+      create: jest.fn().mockImplementation((payload) => ({ ...payload })),
+      save: jest.fn().mockImplementation(async (payload) => payload),
+      delete: jest.fn(),
+      find: jest.fn(),
+    };
+
+    const repos = new Map<any, any>([
+      [User, userRepo],
+      [Role, { findOne: jest.fn() }],
+      [JobPosition, jobPositionRepo],
+      [DynamicModule, moduleRepo],
+      [Form, formRepo],
+      [FormVersion, versionRepo],
+      [EntityDynamicData, dynamicRepo],
+    ]);
+
+    const req = buildReq(repos);
+
+    const result = await service.update(req, 101, {
+      job_position_id: 2,
+    });
+
+    expect(result.success).toBe(true);
+    expect(permissionSessionSyncMock.syncUsers).toHaveBeenCalledWith(
+      req,
+      [101],
+      expect.objectContaining({
+        reason: 'user_job_position_changed',
+        jobPositionId: 2,
+        roleId: 1,
+      }),
+    );
   });
 
   it('throws when updating a user removes a required form-builder field', async () => {

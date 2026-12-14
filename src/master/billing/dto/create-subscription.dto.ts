@@ -13,14 +13,19 @@ export class CreateSubscriptionDto {
   @Min(1)
   planId!: number;
 
-  @ApiPropertyOptional({ enum: BillingCycle, example: BillingCycle.MONTHLY })
+  @ApiPropertyOptional({
+    enum: BillingCycle,
+    example: BillingCycle.YEARLY,
+    description: 'Monthly uses plan.price; yearly uses plan.yearlyPrice (defaults to monthly × 12).',
+  })
   @IsOptional()
   @IsEnum(BillingCycle)
   billingCycle?: BillingCycle;
 
   @ApiPropertyOptional({
     example: true,
-    description: 'If true (default), create the Stripe subscription immediately.',
+    description:
+      'If a paymentMethodId is sent, attach it and collect payment. Stripe customer/subscription are still created when STRIPE_SECRET_KEY is set, even if this is false.',
   })
   @IsOptional()
   @IsBoolean()

@@ -3,9 +3,13 @@ import {
   HttpException,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Not, Repository } from 'typeorm';
+import * as nodemailer from 'nodemailer';
 import { TenantAbstractService } from '../../common/abstract';
 import { Role } from '../role/entities';
 import { SendUserCredentialsDto } from './dto';
@@ -13,13 +17,31 @@ import { MailService } from '../../mail/mail.service';
 import { User } from './entities';
 import { DynamicFieldsService, DynamicSchemaContext } from '../form-builder/services';
 import { JobPosition } from '../job-positions/entities';
+import { emailEscape, renderEmailLayout } from '../../mail/utils/email-layout.util';
+import {
+  EMAIL_LOGO_PUBLIC_PATH,
+  prepareEmailLogo,
+  toNodemailerLogoAttachments,
+} from '../../mail/utils/email-logo.util';
+import { PermissionSessionSyncService } from '../auth/permission-session-sync.service';
+import { Tenant } from '../../master/tenants/entities';
+import { TenantsService } from '../../master/tenants/tenants.service';
+import { formatLastActiveLabel, isValidIanaTimeZone } from '../../common/utils/timezone.util';
+import { DataCollectionAssignment, DataCollectionTemplate } from '../data-collection/entities';
+import { templateSchemaContainsReference } from '../../common/utils/template-reference.util';
 
 @Injectable()
 export class UsersService extends TenantAbstractService<User> {
+  private readonly logger = new Logger(UsersService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly mailService: MailService,
     private readonly dynamicFields: DynamicFieldsService,
+    private readonly permissionSessionSync: PermissionSessionSyncService,
+    private readonly tenantsService: TenantsService,
+    @InjectRepository(Tenant)
+    private readonly masterTenantRepo: Repository<Tenant>,
   ) {
     super(dataSource.getRepository(User));
   }
@@ -36,11 +58,22 @@ export class UsersService extends TenantAbstractService<User> {
     'job_position_id',
     'phone_number',
     'is_system',
+    'is_active',
+    'last_active',
+    'last_active_at',
     'created_at',
     'updated_at',
   ]);
 
-  private readonly ignoredPayloadKeys = new Set(['password_confirm', 'createdBy', 'updatedBy']);
+  private readonly ignoredPayloadKeys = new Set([
+    'password_confirm',
+    'createdBy',
+    'updatedBy',
+    'last_active',
+    'last_active_at',
+    'lastActive',
+    'lastActiveAt',
+  ]);
 
   private readonly relationFieldAliases: Record<string, string> = {
     role: 'role_id',
@@ -48,6 +81,7 @@ export class UsersService extends TenantAbstractService<User> {
     job_position: 'job_position_id',
     phone: 'phone_number',
     phoneNumber: 'phone_number',
+    isActive: 'is_active',
   };
 
   private getFrontendBaseUrl(): string {
@@ -59,8 +93,137 @@ export class UsersService extends TenantAbstractService<User> {
     return 'http://localhost:4200';
   }
 
-  private getTenantLoginUrl(): string {
-    return `${this.getFrontendBaseUrl()}/tenant/login`;
+  private getPlatformHost(): string {
+    const explicit = this.getEnvValue('PLATFORM_DOMAIN');
+    if (explicit) return explicit.replace(/^\./, '').replace(/\/+$/, '');
+
+    try {
+      return new URL(this.getFrontendBaseUrl()).hostname.replace(/^(www|admin)\./, '');
+    } catch {
+      return 'eusocial.thebetawebsite.com';
+    }
+  }
+
+  private getTenantAppUrl(subdomain: string, customDomain?: string | null): string {
+    if (customDomain?.trim()) {
+      const host = customDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+      const protocol = host.includes('localhost') ? 'http' : 'https';
+      return `${protocol}://${host}`;
+    }
+
+    let protocol = 'https';
+    let port = '';
+    try {
+      const frontend = new URL(this.getFrontendBaseUrl());
+      protocol = frontend.protocol.replace(':', '') || 'https';
+      port = frontend.port ? `:${frontend.port}` : '';
+    } catch {
+      protocol = 'https';
+    }
+
+    return `${protocol}://${subdomain}.${this.getPlatformHost()}${port}`;
+  }
+
+  /** Tenant workspace URL, e.g. https://iphone.eusocial.thebetawebsite.com/ */
+  private getTenantLoginUrl(tenantSlug?: string | null, customDomain?: string | null): string {
+    const slug = String(tenantSlug || '').trim().toLowerCase();
+    if (slug && !/^\d+$/.test(slug)) {
+      return `${this.getTenantAppUrl(slug, customDomain)}/`;
+    }
+    return `${this.getFrontendBaseUrl()}/`;
+  }
+
+  private getLogoUrl(tenantAppUrl: string): string {
+    const configured = this.getEnvValue('MAIL_LOGO_URL', 'LOGO_URL');
+    if (configured) return configured;
+    return `${tenantAppUrl}${EMAIL_LOGO_PUBLIC_PATH}`;
+  }
+
+  private getEnvValue(...keys: string[]): string | null {
+    for (const key of keys) {
+      const value = process.env[key]?.trim();
+      if (value) return value;
+    }
+    return null;
+  }
+
+  private resolveSmtpConfig() {
+    const explicitFrom = this.getEnvValue('SMTP_FROM', 'EMAIL_FROM', 'MAIL_FROM_EMAIL');
+    const smtpUsername = this.getEnvValue('SMTP_USER', 'MAIL_USER');
+    const fromEmail =
+      explicitFrom || (smtpUsername && smtpUsername.includes('@') ? smtpUsername : null);
+    return {
+      host: this.getEnvValue('SMTP_HOST', 'MAIL_HOST'),
+      port: Number(this.getEnvValue('SMTP_PORT', 'MAIL_PORT') || 587),
+      secure: String(this.getEnvValue('SMTP_SECURE') || '').toLowerCase() === 'true',
+      username: smtpUsername,
+      password: this.getEnvValue('SMTP_PASS', 'MAIL_PASS'),
+      fromEmail,
+      fromName: this.getEnvValue('SMTP_FROM_NAME') || 'EuSocial',
+      replyTo: this.getEnvValue('SMTP_REPLY_TO'),
+    };
+  }
+
+  private async sendEmployeeAccountReadyEmail(payload: {
+    recipientEmail: string;
+    employeeName?: string | null;
+    loginEmail: string;
+    password: string;
+    tenantSlug?: string | null;
+    customDomain?: string | null;
+  }): Promise<void> {
+    const smtp = this.resolveSmtpConfig();
+    if (!smtp.host || !smtp.fromEmail) {
+      throw new BadRequestException(
+        'SMTP is not configured with a verified sender. Set SMTP_HOST/SMTP_USER/SMTP_PASS and a verified SMTP_FROM.',
+      );
+    }
+
+    const tenantAppUrl = payload.tenantSlug
+      ? this.getTenantAppUrl(payload.tenantSlug, payload.customDomain)
+      : this.getFrontendBaseUrl();
+    const loginUrl = this.getTenantLoginUrl(payload.tenantSlug, payload.customDomain);
+    const preparedLogo = await prepareEmailLogo(this.getLogoUrl(tenantAppUrl));
+    const displayName = payload.employeeName?.trim() || 'there';
+
+    const transporter = nodemailer.createTransport({
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      auth: smtp.username ? { user: smtp.username, pass: smtp.password || undefined } : undefined,
+    });
+
+    const subject = `Your EuSocial account is ready`;
+    const html = renderEmailLayout({
+      logoUrl: preparedLogo.logoSrc,
+      title: 'Your Account Is Ready',
+      preheader: 'Your EuSocial employee account credentials are ready.',
+      introHtml: `<p style="margin:0;">Hi ${emailEscape(displayName)}, an employee account has been created for you. Use the credentials below to log in.</p>`,
+      rows: [
+        { label: 'Email', value: payload.loginEmail },
+        { label: 'Password', value: payload.password, monospace: true },
+      ],
+      notice: {
+        title: 'Security notice',
+        text: 'Please change your password immediately after your first login.',
+        variant: 'warning',
+      },
+      cta: { label: 'Go to Portal', url: loginUrl },
+    });
+
+    try {
+      await transporter.sendMail({
+        from: smtp.fromName ? `"${smtp.fromName}" <${smtp.fromEmail}>` : smtp.fromEmail,
+        to: payload.recipientEmail,
+        replyTo: smtp.replyTo || undefined,
+        subject,
+        html,
+        attachments: toNodemailerLogoAttachments(preparedLogo.attachment),
+      });
+      this.logger.log(`Employee credentials email sent to ${payload.recipientEmail}`);
+    } finally {
+      transporter.close();
+    }
   }
 
   private getActorId(req: any): number | null {
@@ -96,12 +259,19 @@ export class UsersService extends TenantAbstractService<User> {
       return null;
     }
 
-    if (typeof value === 'object' && value !== null && 'id' in (value as Record<string, unknown>)) {
-      const id = Number((value as Record<string, unknown>).id);
+    // Form dropdowns often submit `[1]` or `[{ id: 1 }]` instead of a bare id.
+    let candidate: unknown = value;
+    if (Array.isArray(candidate)) {
+      if (candidate.length === 0) return null;
+      candidate = candidate[0];
+    }
+
+    if (typeof candidate === 'object' && candidate !== null && 'id' in (candidate as Record<string, unknown>)) {
+      const id = Number((candidate as Record<string, unknown>).id);
       return Number.isFinite(id) ? id : null;
     }
 
-    const id = Number(value);
+    const id = Number(candidate);
     return Number.isFinite(id) ? id : null;
   }
 
@@ -156,22 +326,31 @@ export class UsersService extends TenantAbstractService<User> {
     user: User,
     dynamicData: Record<string, any> = {},
     context: DynamicSchemaContext,
+    timeZone?: string | null,
   ): Record<string, any> {
+    const lastActive = formatLastActiveLabel(user.lastActiveAt, timeZone);
     return this.dynamicFields.buildResponse(
       context,
       {
         name: user.name,
         email: user.email,
+        // Edit forms need the stored plaintext; never expose the argon2 hash.
         password: user.plainPassword ?? null,
-        plain_password: user.plainPassword ?? null,
         role_id: user.role?.id ?? null,
         job_position_id: user.jobPosition?.id ?? null,
         phone_number: user.phoneNumber ?? null,
+        is_active: user.isActive ?? true,
+        last_active: lastActive,
       },
       dynamicData,
       {
         id: user.id,
+        // Flat flag so dropdown/lookup consumers can hide inactive records client-side.
+        is_active: user.isActive ?? true,
         is_system: user.isSystem,
+        // Display label in workspace timezone, e.g. "Last active today, 10:20 PM".
+        last_active: lastActive,
+        last_active_at: user.lastActiveAt ?? null,
         created_at: user.createdAt,
         updated_at: user.updatedAt,
         job_position: user.jobPosition
@@ -220,6 +399,14 @@ export class UsersService extends TenantAbstractService<User> {
       }
     }
 
+    // Active toggle: new users default to active; updates only change it when sent.
+    const isActive = this.dynamicFields.parseBooleanFlag(staticPayload.is_active);
+    if (isActive !== undefined) {
+      user.isActive = isActive;
+    } else if (isCreate) {
+      user.isActive = true;
+    }
+
     const roleId = this.coerceRelationId(staticPayload.role_id);
     if (roleId !== null && roleId !== user.role?.id) {
       const newRole = await roleRepo.findOne({ where: { id: roleId } });
@@ -260,6 +447,7 @@ export class UsersService extends TenantAbstractService<User> {
       const repo = this.getRepo(req);
       const data = await repo.find({ where: { isSystem: Not(true) } as any, relations });
       const context = await this.getUsersSchemaContext(req);
+      const timeZone = await this.resolveWorkspaceTimezone(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(req, context.moduleId, data.map((user) => user.id), context);
 
       return {
@@ -267,7 +455,7 @@ export class UsersService extends TenantAbstractService<User> {
         tenant: req.tenantConnection.options.database,
         count: data.length,
         data: data.map((user) =>
-          this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context),
+          this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context, timeZone),
         ),
       };
     } catch {
@@ -298,6 +486,7 @@ export class UsersService extends TenantAbstractService<User> {
 
       const [data, total] = await repo.findAndCount(queryOptions);
       const context = await this.getUsersSchemaContext(req);
+      const timeZone = await this.resolveWorkspaceTimezone(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(req, context.moduleId, data.map((user) => user.id), context);
 
       return {
@@ -309,7 +498,7 @@ export class UsersService extends TenantAbstractService<User> {
           lastPage: queryOptions.take ? Math.ceil(total / queryOptions.take) || 1 : 1,
         },
         data: data.map((user) =>
-          this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context),
+          this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context, timeZone),
         ),
       };
     } catch {
@@ -327,12 +516,13 @@ export class UsersService extends TenantAbstractService<User> {
       if (!entity) throw new NotFoundException(`User with ID ${id} not found`);
 
       const context = await this.getUsersSchemaContext(req);
+      const timeZone = await this.resolveWorkspaceTimezone(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(req, context.moduleId, [entity.id], context);
 
       return {
         success: true,
         tenant: req.tenantConnection.options.database,
-        data: this.buildUserResponse(entity, dynamicRows.get(entity.id) || {}, context),
+        data: this.buildUserResponse(entity, dynamicRows.get(entity.id) || {}, context, timeZone),
       };
     } catch (error) {
       if (error instanceof NotFoundException) throw error;
@@ -387,62 +577,38 @@ export class UsersService extends TenantAbstractService<User> {
 
       const dynamicData = await this.dynamicFields.loadDynamicRow(req, context.moduleId, saved.id, context);
 
-      /*
-      const mailPayload = {
-        module: 'users',
-        action: 'create',
-        tenantId: req?.tenantId || null,
-        to: payload?.email || undefined,
-        data: {
-          user_id: payload?.id,
-          name: payload?.name,
-          first_name: payload?.name?.split(' ')?.[0] || payload?.name,
-          full_name: payload?.name,
-          email: payload?.email,
-          username: payload?.username,
-          password: staticPayload.password,
-          user_password: staticPayload.password,
-          tenant_slug: req?.tenantId || null,
-          tenant_login_url: this.getTenantLoginUrl(),
-          logo_url: `${this.getFrontendBaseUrl()}/assets/eusocial-logo.png`,
-          role_name: payload?.role?.name || null,
-
-        },
-      };
-
-      const isDevelopment = (process.env.NODE_ENV || 'development').toLowerCase() === 'development';
-      let emailNotification: any;
-      if (isDevelopment) {
+      const plaintextPassword = staticPayload.password || staticPayload.plain_password || null;
+      const recipientEmail = payload?.email || staticPayload.email || null;
+      let credentialsEmail: { sent: boolean; error: string | null } = { sent: false, error: null };
+      if (recipientEmail && plaintextPassword) {
         try {
-          const mailResult = await this.mailService.sendTemplateMail(req, mailPayload);
-          emailNotification = {
-            attempted: true,
-            success: true,
-            status: mailResult.status,
-            logId: mailResult.logId,
-            idempotencyKey: mailResult.idempotencyKey,
-          };
+          await this.sendEmployeeAccountReadyEmail({
+            recipientEmail,
+            employeeName: payload?.name || staticPayload.name,
+            loginEmail: recipientEmail,
+            password: plaintextPassword,
+            tenantSlug: req?.tenantId || null,
+            customDomain: req?.tenant?.customDomain || req?.customDomain || null,
+          });
+          credentialsEmail = { sent: true, error: null };
         } catch (mailError) {
           const mailErrorMessage = mailError instanceof Error ? mailError.message : 'Unknown email dispatch error';
-          console.error('Tenant user email trigger failed:', mailErrorMessage);
-          emailNotification = {
-            attempted: true,
-            success: false,
-            error: mailErrorMessage,
-          };
+          this.logger.warn(`Tenant user created but credentials email was not sent: ${mailErrorMessage}`);
+          credentialsEmail = { sent: false, error: mailErrorMessage };
         }
-      } else {
-        void this.mailService.sendTemplateMail(req, mailPayload).catch((mailError) => {
-          console.error('Tenant user email trigger failed:', mailError);
-        });
       }
-      */
 
       return {
         success: true,
         message: 'Tenant user created successfully',
         tenant: req.tenantConnection.options.database,
-        data: this.buildUserResponse(payload as User, dynamicData, context),
+        credentialsEmail,
+        data: this.buildUserResponse(
+          payload as User,
+          dynamicData,
+          context,
+          await this.resolveWorkspaceTimezone(req),
+        ),
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
@@ -463,6 +629,9 @@ export class UsersService extends TenantAbstractService<User> {
       });
       if (!user) throw new NotFoundException(`User with ID ${id} not found.`);
       if (user.isSystem) throw new BadRequestException('System users cannot be modified.');
+
+      const previousJobPositionId = user.jobPosition?.id ?? null;
+      const previousRoleId = user.role?.id ?? null;
 
       const normalizedDto = this.dynamicFields.resolvePayloadAliases(dto, context.aliasToCanonicalMap, context);
       let { staticPayload, dynamicPayload } = this.dynamicFields.splitPayload(
@@ -492,6 +661,11 @@ export class UsersService extends TenantAbstractService<User> {
 
       await this.applyStaticPayloadToUser(req, user, staticPayload);
 
+      const actorId = this.getActorId(req);
+      if (user.isActive === false && actorId !== null && Number(actorId) === Number(user.id)) {
+        throw new BadRequestException('You cannot deactivate your own account.');
+      }
+
       const updated = await userRepo.save(user);
       await this.dynamicFields.upsertDynamicRow(
         req,
@@ -510,6 +684,19 @@ export class UsersService extends TenantAbstractService<User> {
 
       const dynamicData = await this.dynamicFields.loadDynamicRow(req, context.moduleId, updated.id, context);
 
+      const nextJobPositionId = payload?.jobPosition?.id ?? null;
+      const nextRoleId = payload?.role?.id ?? null;
+      const jobChanged = nextJobPositionId !== previousJobPositionId;
+      const roleChanged = nextRoleId !== previousRoleId;
+
+      if (jobChanged || roleChanged) {
+        await this.permissionSessionSync.syncUsers(req, [updated.id], {
+          reason: jobChanged ? 'user_job_position_changed' : 'user_role_changed',
+          jobPositionId: nextJobPositionId,
+          roleId: nextRoleId,
+        });
+      }
+
       /*
       void this.mailService
         .sendTemplateMail(req, {
@@ -527,8 +714,11 @@ export class UsersService extends TenantAbstractService<User> {
             password: staticPayload.password || 'Not changed',
             user_password: staticPayload.password || 'Not changed',
             tenant_slug: req?.tenantId || null,
-            tenant_login_url: this.getTenantLoginUrl(),
-            logo_url: `${this.getFrontendBaseUrl()}/assets/eusocial-logo.png`,
+            tenant_login_url: this.getTenantLoginUrl(
+              req?.tenantId || null,
+              req?.tenant?.customDomain || req?.customDomain || null,
+            ),
+            logo_url: `${this.getFrontendBaseUrl()}${EMAIL_LOGO_PUBLIC_PATH}`,
             role_name: payload?.role?.name || null,
 
           },
@@ -542,7 +732,12 @@ export class UsersService extends TenantAbstractService<User> {
         success: true,
         message: 'Tenant user updated successfully',
         tenant: req.tenantConnection.options.database,
-        data: this.buildUserResponse(payload as User, dynamicData, context),
+        data: this.buildUserResponse(
+          payload as User,
+          dynamicData,
+          context,
+          await this.resolveWorkspaceTimezone(req),
+        ),
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
@@ -642,6 +837,13 @@ export class UsersService extends TenantAbstractService<User> {
             }
             break;
           }
+          case 'is_active': {
+            const isActive = this.dynamicFields.parseBooleanFlag(value);
+            if (isActive !== undefined) {
+              qb.andWhere('user.isActive = :sysIsActive', { sysIsActive: isActive });
+            }
+            break;
+          }
           default:
             trueDynamicFilters[key] = value;
         }
@@ -666,10 +868,11 @@ export class UsersService extends TenantAbstractService<User> {
       qb.orderBy('user.id', 'DESC').take(take);
 
       const users = await qb.getMany();
+      const timeZone = await this.resolveWorkspaceTimezone(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(req, context.moduleId, users.map((user) => user.id), context);
 
       const data = users.map((user) =>
-        this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context),
+        this.buildUserResponse(user, dynamicRows.get(user.id) || {}, context, timeZone),
       );
 
       return {
@@ -679,6 +882,7 @@ export class UsersService extends TenantAbstractService<User> {
         data,
       };
     } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       console.error('Tenant user search failed:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(`Failed to search tenant users: ${errorMessage}`);
@@ -693,40 +897,30 @@ export class UsersService extends TenantAbstractService<User> {
         throw new NotFoundException(`User with ID ${id} not found`);
       }
 
-      const recipientEmail = dto.recipient_email || user.email || undefined;
-      const payload = {
-        module: 'users',
-        action: 'credentials',
-        tenantId: req?.tenantId || null,
-        to: recipientEmail,
-        data: {
-          name: user.name,
-          email: user.email,
-          password: dto.password || user.plainPassword || user.password,
-          tenant_login_url: this.getTenantLoginUrl(),
-          logo_url: `${this.getFrontendBaseUrl()}/assets/eusocial-logo.png`,
-        },
-      };
-
-      const isDevelopment = (process.env.NODE_ENV || 'development').toLowerCase() === 'development';
-      if (isDevelopment) {
-        const result = await this.mailService.sendTemplateMail(req, payload);
-        return {
-          success: true,
-          message: 'Credentials email sent successfully',
-          data: result,
-        };
+      const recipientEmail = dto.recipient_email || user.email;
+      const password = dto.password || user.plainPassword;
+      if (!recipientEmail) {
+        throw new BadRequestException('A recipient email is required to send credentials.');
+      }
+      if (!password) {
+        throw new BadRequestException('A password is required to send credentials.');
       }
 
-      void this.mailService.sendTemplateMail(req, payload).catch((error) => {
-        console.error('Failed to send credentials email:', error);
+      await this.sendEmployeeAccountReadyEmail({
+        recipientEmail,
+        employeeName: user.name,
+        loginEmail: user.email || recipientEmail,
+        password,
+        tenantSlug: req?.tenantId || null,
+        customDomain: req?.tenant?.customDomain || req?.customDomain || null,
       });
 
       return {
         success: true,
-        message: 'Credentials email queued successfully',
+        message: 'Credentials email sent successfully',
       };
     } catch (error) {
+      if (error instanceof HttpException) throw error;
       throw new InternalServerErrorException('Failed to send credentials email');
     }
   }
@@ -744,6 +938,8 @@ export class UsersService extends TenantAbstractService<User> {
         throw new BadRequestException('System users cannot be deleted.');
       }
 
+      await this.assertUsersNotReferencedByTemplates(req, [id]);
+
       await repo.remove(user);
 
       const context = await this.getUsersSchemaContext(req);
@@ -754,7 +950,7 @@ export class UsersService extends TenantAbstractService<User> {
         message: 'User deleted successfully',
       };
     } catch (error) {
-      if (error instanceof NotFoundException || error instanceof BadRequestException) {
+      if (error instanceof NotFoundException || error instanceof BadRequestException || error instanceof ConflictException) {
         throw error;
       }
       throw new InternalServerErrorException('Failed to delete user');
@@ -784,6 +980,8 @@ export class UsersService extends TenantAbstractService<User> {
         );
       }
 
+      await this.assertUsersNotReferencedByTemplates(req, foundIds, true);
+
       await repo.remove(users);
 
       const context = await this.getUsersSchemaContext(req);
@@ -798,7 +996,7 @@ export class UsersService extends TenantAbstractService<User> {
         data: { deletedIds: foundIds, count: foundIds.length },
       };
     } catch (error) {
-      if (error instanceof NotFoundException || error instanceof BadRequestException) {
+      if (error instanceof NotFoundException || error instanceof BadRequestException || error instanceof ConflictException) {
         throw error;
       }
       throw new InternalServerErrorException('Failed to bulk delete users');
@@ -818,7 +1016,10 @@ export class UsersService extends TenantAbstractService<User> {
     };
   }
 
-  private buildProfilePayload(user: User) {
+  private buildProfilePayload(
+    user: User,
+    options?: { timezone?: string | null },
+  ) {
     const { first_name, last_name } = this.splitDisplayName(user.name);
     return {
       id: user.id,
@@ -828,6 +1029,7 @@ export class UsersService extends TenantAbstractService<User> {
       email: user.email,
       phone: user.phoneNumber,
       phone_number: user.phoneNumber,
+      timezone: options?.timezone ?? null,
       role: user.role
         ? {
             id: user.role.id,
@@ -839,9 +1041,59 @@ export class UsersService extends TenantAbstractService<User> {
         ? { id: user.jobPosition.id, name: user.jobPosition.name }
         : null,
       is_system: user.isSystem,
+      last_active: formatLastActiveLabel(user.lastActiveAt, options?.timezone),
+      last_active_at: user.lastActiveAt ?? null,
       created_at: user.createdAt,
       updated_at: user.updatedAt,
     };
+  }
+
+  private async resolveWorkspaceTimezone(req: any): Promise<string | null> {
+    if (req?.tenant?.timezone != null) {
+      return req.tenant.timezone ?? null;
+    }
+    const identifier = req?.tenantId || req?.tenant?.subdomain || req?.tenant?.dbName;
+    if (!identifier) return null;
+    const tenant = await this.tenantsService.findOneFlexible(String(identifier));
+    return tenant?.timezone ?? null;
+  }
+
+  private normalizeProfileTimezone(value?: string | null): string | null {
+    if (value == null) return null;
+    const trimmed = String(value).trim();
+    if (!trimmed) return null;
+    if (!isValidIanaTimeZone(trimmed)) {
+      throw new BadRequestException(
+        `Invalid timezone "${trimmed}". Use an IANA name such as Asia/Karachi or America/New_York.`,
+      );
+    }
+    return trimmed;
+  }
+
+  private async updateWorkspaceTimezone(req: any, timezone?: string): Promise<string | null> {
+    if (timezone === undefined) {
+      return this.resolveWorkspaceTimezone(req);
+    }
+
+    const normalized = this.normalizeProfileTimezone(timezone);
+    const identifier = req?.tenantId || req?.tenant?.subdomain || req?.tenant?.dbName;
+    if (!identifier) {
+      throw new BadRequestException('Unable to resolve workspace for timezone update');
+    }
+
+    const tenant =
+      req?.tenant?.id != null
+        ? req.tenant
+        : await this.tenantsService.findOneFlexible(String(identifier));
+    if (!tenant?.id) {
+      throw new NotFoundException('Workspace not found');
+    }
+
+    await this.masterTenantRepo.update({ id: tenant.id }, { timezone: normalized });
+    if (req.tenant) {
+      req.tenant.timezone = normalized;
+    }
+    return normalized;
   }
 
   async getOwnProfile(req: any) {
@@ -860,12 +1112,14 @@ export class UsersService extends TenantAbstractService<User> {
         throw new NotFoundException('User not found');
       }
 
+      const timezone = await this.resolveWorkspaceTimezone(req);
+
       return {
         success: true,
         message: 'Profile fetched successfully',
         tenant: req.tenantConnection?.options?.database,
         tenant_slug: req.tenantId || null,
-        data: this.buildProfilePayload(user),
+        data: this.buildProfilePayload(user, { timezone }),
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
@@ -911,6 +1165,8 @@ export class UsersService extends TenantAbstractService<User> {
             : String(phoneValue).trim();
       }
 
+      const timezone = await this.updateWorkspaceTimezone(req, dto.timezone);
+
       // Email and role are read-only on profile screen.
       const saved = await repo.save(user);
       const refreshed = await repo.findOne({
@@ -923,11 +1179,63 @@ export class UsersService extends TenantAbstractService<User> {
         message: 'Profile updated successfully',
         tenant: req.tenantConnection?.options?.database,
         tenant_slug: req.tenantId || null,
-        data: this.buildProfilePayload(refreshed as User),
+        data: this.buildProfilePayload(refreshed as User, { timezone }),
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
       throw new InternalServerErrorException('Failed to update profile');
     }
+  }
+
+  private async assertUsersNotLinkedToTemplates(req: any, userIds: number[], isBulk: boolean): Promise<void> {
+    if (!userIds.length) return;
+
+    const assignmentRepo = req.tenantConnection.getRepository(DataCollectionAssignment);
+    const assignments = await assignmentRepo.find({
+      where: { assigneeUserId: In(userIds) } as any,
+      select: ['templateId', 'assigneeUserId'],
+    });
+
+    if (assignments.length) {
+      throw new ConflictException(this.getTemplateLinkDeleteMessage(isBulk));
+    }
+  }
+
+  private getTemplateLinkDeleteMessage(isBulk: boolean): string {
+    return isBulk
+      ? 'These users cannot be deleted because they are linked to the Form Templates. Please remove the users from templates first.'
+      : 'This user cannot be deleted because it is linked to the Form Template. Please remove this user from template first.';
+  }
+
+  private assertTemplateSchemasDoNotContainUsers(
+    templates: DataCollectionTemplate[],
+    userIds: number[],
+    isBulk: boolean,
+  ): void {
+    if (
+      templates.some((template) => templateSchemaContainsReference(template.schema, 'users', userIds))
+    ) {
+      throw new ConflictException(this.getTemplateLinkDeleteMessage(isBulk));
+    }
+
+    const ids = new Set(userIds);
+    for (const template of templates) {
+      const schema = (template.schema || {}) as Record<string, any>;
+      const linked = [schema.assign, schema.report].some((section) => {
+        const raw = section?.users;
+        const values = Array.isArray(raw) ? raw : raw == null ? [] : [raw];
+        return values.some((value) => ids.has(Number(typeof value === 'object' ? value.id : value)));
+      });
+      if (linked) {
+        throw new ConflictException(this.getTemplateLinkDeleteMessage(isBulk));
+      }
+    }
+  }
+
+  private async assertUsersNotReferencedByTemplates(req: any, userIds: number[], isBulk = false): Promise<void> {
+    await this.assertUsersNotLinkedToTemplates(req, userIds, isBulk);
+    const templateRepo = req.tenantConnection.getRepository(DataCollectionTemplate);
+    const templates = await templateRepo.find();
+    this.assertTemplateSchemasDoNotContainUsers(templates, userIds, isBulk);
   }
 }

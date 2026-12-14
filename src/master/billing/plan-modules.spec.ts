@@ -1,5 +1,6 @@
 import {
   ALL_PLAN_MODULE_KEYS,
+  CORE_PLAN_MODULE_KEYS,
   normalizePlanModules,
   resolveModuleFromPath,
   serializePlanModules,
@@ -11,6 +12,11 @@ describe('plan-modules', () => {
     expect(normalizePlanModules(['items'])).toEqual(['dashboard', 'items']);
   });
 
+  it('includes form-builder in the core modules seeded on every plan', () => {
+    expect(CORE_PLAN_MODULE_KEYS).toContain('form-builder');
+    expect(ALL_PLAN_MODULE_KEYS).toContain('form-builder');
+  });
+
   it('ignores unknown keys', () => {
     expect(normalizePlanModules(['users', 'not-a-module'])).toEqual(['dashboard', 'users']);
   });
@@ -20,6 +26,9 @@ describe('plan-modules', () => {
     expect(resolveModuleFromPath('/api/tenant/acme/items?page=1')).toBe('items');
     expect(resolveModuleFromPath('/api/modules')).toBe('form-builder');
     expect(resolveModuleFromPath('/api/forms/12')).toBe('form-builder');
+    expect(resolveModuleFromPath('/api/reporting-categories')).toBe('reporting-groups');
+    expect(resolveModuleFromPath('/api/departments')).toBe('jobpositions');
+    expect(resolveModuleFromPath('/api/tenant/acme/departments/3')).toBe('jobpositions');
     expect(resolveModuleFromPath('/api/login')).toBeNull();
   });
 

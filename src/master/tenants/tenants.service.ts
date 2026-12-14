@@ -13,6 +13,7 @@ import {getTenantDataSource, tenantConnections} from '../../database/datasource'
 import {Tenant} from './entities';
 import {User} from '../../tenants/users/entities';
 import * as argon2 from 'argon2';
+import * as crypto from 'crypto';
 import * as nodemailer from 'nodemailer';
 import {Role} from '../../tenants/role/entities';
 import {CreateTenantDto, UpdateTenantDto} from './dto';
@@ -22,7 +23,13 @@ import {State} from '../states/entities';
 import {TENANT_INDUSTRIES} from './tenant-industries';
 import {Permission} from '../../tenants/permission/entities';
 import {ApiResponse} from '../../common/abstract';
-import { FORM_BUILDER_MODULE_SEEDS, FormBuilderFieldSeed } from '../../tenants/form-builder/config/module-seeds';
+import {resolvePermissionModuleName} from '../../common/utils/permission-module';
+import {isValidIanaTimeZone} from '../../common/utils/timezone.util';
+import {
+  FORM_BUILDER_MODULE_SEEDS,
+  FormBuilderFieldSeed,
+  toggleFieldSchemaExtras,
+} from '../../tenants/form-builder/config/module-seeds';
 import {
   DynamicModule,
   Form,
@@ -30,6 +37,12 @@ import {
 } from '../../tenants/form-builder/entities';
 import { UnauthorizedException } from '@nestjs/common';
 import { BillingService } from '../billing/billing.service';
+import { emailEscape, renderEmailLayout } from '../../mail/utils/email-layout.util';
+import {
+  EMAIL_LOGO_PUBLIC_PATH,
+  prepareEmailLogo,
+  toNodemailerLogoAttachments,
+} from '../../mail/utils/email-logo.util';
 
 @Injectable()
 export class TenantsService {
@@ -58,9 +71,123 @@ export class TenantsService {
     }
 
     this.logger.warn(
-      'FRONTEND_URL is not configured. Falling back to default frontend URL for email links.',
+      'FRONTEND_URL is not configured. Falling back to http://localhost:4200 for email links.',
     );
-    return 'https://eusocial-admin.vercel.app';
+    return 'http://localhost:4200';
+  }
+
+  private getApiBaseUrl(): string {
+    const apiUrl = this.getEnvValue(
+      'API_BASE_URL',
+      'PUBLIC_API_URL',
+      'BACKEND_URL',
+      'APP_URL',
+    );
+    if (apiUrl) {
+      return apiUrl.replace(/\/+$/, '');
+    }
+
+    const port = this.getEnvValue('PORT') || '3000';
+    this.logger.warn(
+      `API_BASE_URL is not configured. Falling back to http://localhost:${port} for login API links.`,
+    );
+    return `http://localhost:${port}`;
+  }
+
+  private getPlatformHost(): string {
+    const explicit = this.getEnvValue('PLATFORM_DOMAIN');
+    if (explicit) return explicit.replace(/^\./, '').replace(/\/+$/, '');
+
+    try {
+      return new URL(this.getFrontendBaseUrl()).hostname.replace(/^(www|admin)\./, '');
+    } catch {
+      return 'eusocial.thebetawebsite.com';
+    }
+  }
+
+  private getTenantAppUrl(subdomain: string, customDomain?: string | null): string {
+    if (customDomain?.trim()) {
+      const host = customDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+      const protocol = host.includes('localhost') ? 'http' : 'https';
+      return `${protocol}://${host}`;
+    }
+
+    let protocol = 'https';
+    let port = '';
+    try {
+      const frontend = new URL(this.getFrontendBaseUrl());
+      protocol = frontend.protocol.replace(':', '') || 'https';
+      port = frontend.port ? `:${frontend.port}` : '';
+    } catch {
+      protocol = 'https';
+    }
+
+    return `${protocol}://${subdomain}.${this.getPlatformHost()}${port}`;
+  }
+
+  /** Tenant workspace URL, e.g. https://iphone.eusocial.thebetawebsite.com/ */
+  getTenantLoginUrl(subdomain: string, customDomain?: string | null): string {
+    return `${this.getTenantAppUrl(subdomain, customDomain)}/`;
+  }
+
+  getTenantHandoffLoginUrl(
+    subdomain: string,
+    oneTimeLoginToken: string,
+    customDomain?: string | null,
+  ): string {
+    const base = this.getTenantAppUrl(subdomain, customDomain);
+    return `${base}/auth/handoff?ott=${encodeURIComponent(oneTimeLoginToken)}`;
+  }
+
+  getTenantLoginApiUrl(subdomain: string): string {
+    const slug = String(subdomain || '').trim().toLowerCase();
+    return `${this.getApiBaseUrl()}/api/tenant/${encodeURIComponent(slug)}/login`;
+  }
+
+  getPublicHandoffApiUrl(): string {
+    return `${this.getApiBaseUrl()}/api/public/signup/handoff`;
+  }
+
+  async getLoginUrlForTenant(id: number): Promise<string | null> {
+    const tenant = await this.tenantRepo.findOneBy({ id });
+    if (!tenant) return null;
+    return this.getTenantLoginUrl(tenant.subdomain, tenant.customDomain);
+  }
+
+  async getTenantPortalContext(id: number): Promise<{
+    subdomain: string;
+    customDomain: string | null;
+    dbName: string;
+    email: string | null;
+  } | null> {
+    const tenant = await this.tenantRepo.findOneBy({ id });
+    if (!tenant?.subdomain) return null;
+    return {
+      subdomain: tenant.subdomain,
+      customDomain: tenant.customDomain ?? null,
+      dbName: tenant.dbName,
+      email: tenant.email ?? null,
+    };
+  }
+
+  async getLoginApiUrlForTenant(id: number): Promise<{
+    loginUrl: string;
+    loginApiUrl: string;
+    tenantSlug: string;
+  } | null> {
+    const tenant = await this.tenantRepo.findOneBy({ id });
+    if (!tenant?.subdomain) return null;
+    return {
+      loginUrl: this.getTenantLoginUrl(tenant.subdomain, tenant.customDomain),
+      loginApiUrl: this.getTenantLoginApiUrl(tenant.subdomain),
+      tenantSlug: tenant.subdomain,
+    };
+  }
+
+  private getLogoUrl(tenantAppUrl: string): string {
+    const configured = this.getEnvValue('MAIL_LOGO_URL', 'LOGO_URL');
+    if (configured) return configured;
+    return `${tenantAppUrl}${EMAIL_LOGO_PUBLIC_PATH}`;
   }
 
   private resolveSmtpConfig() {
@@ -107,9 +234,9 @@ export class TenantsService {
       );
     }
 
-    const frontendBaseUrl = this.getFrontendBaseUrl();
-    const logoUrl = `${frontendBaseUrl}/assets/eusocial-logo.png`;
-    const loginUrl = `${frontendBaseUrl}/tenant/login`;
+    const tenantAppUrl = this.getTenantAppUrl(payload.tenantSubdomain, payload.customDomain);
+    const loginUrl = `${tenantAppUrl}/`;
+    const preparedLogo = await prepareEmailLogo(this.getLogoUrl(tenantAppUrl));
 
     const transporter = nodemailer.createTransport({
       host: smtp.host,
@@ -124,51 +251,22 @@ export class TenantsService {
     });
 
     const subject = `Tenant account ready: ${payload.tenantName}`;
-    const html = `
-      <div style="margin:0;padding:0;background:#f5f8fb;font-family:Arial,Helvetica,sans-serif;">
-        <table width="100%" cellpadding="0" cellspacing="0" style="background:#f5f8fb;padding:24px 0;">
-          <tr>
-            <td align="center">
-              <table width="640" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e5eaf1;">
-                <tr>
-                  <td style="padding:24px 28px;background:#101820;">
-                    <img src="${logoUrl}" alt="EuSocial" style="height:50px;display:block;" />
-                  </td>
-                </tr>
-                <tr>
-                  <td style="padding:30px 28px 22px;color:#1f2d3d;">
-                    <h2 style="margin:0 0 10px;font-size:24px;line-height:30px;color:#0b2948;">Tenant Ready to Launch</h2>
-                    <p style="margin:0 0 16px;font-size:15px;line-height:24px;color:#334e68;">
-                      Your tenant <strong>${payload.tenantName}</strong> has been successfully created and is now active. Use the credentials below to log in.
-                    </p>
-                    <table width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 22px;border:1px solid #e8edf3;border-radius:10px;background:#f9fafb;">
-                      <tr style="border-bottom:1px solid #e8edf3;">
-                        <td style="padding:14px 16px;font-size:13px;color:#7b8794;background:#f5f8fb;"><strong>Admin Email</strong></td>
-                        <td style="padding:14px 16px;font-size:14px;color:#1f2d3d;">${payload.loginEmail}</td>
-                      </tr>
-                      <tr style="border-bottom:1px solid #e8edf3;">
-                        <td style="padding:14px 16px;font-size:13px;color:#7b8794;background:#f5f8fb;"><strong>Password</strong></td>
-                        <td style="padding:14px 16px;font-size:14px;color:#1f2d3d;font-family:monospace;background:#fafbfc;">${payload.adminPassword}</td>
-                      </tr>
-                      <tr>
-                        <td style="padding:14px 16px;font-size:13px;color:#7b8794;background:#f5f8fb;"><strong>Login URL</strong></td>
-                        <td style="padding:14px 16px;font-size:14px;color:#1f2d3d;"><a href="${loginUrl}" style="color:#0b73e6;text-decoration:none;">${loginUrl}</a></td>
-                      </tr>
-                    </table>
-                    <div style="background:#fef3cd;border-left:4px solid #ffc107;padding:12px 14px;border-radius:4px;margin:16px 0;">
-                      <p style="margin:0;font-size:13px;color:#856404;"><strong>⚠️ Security Notice:</strong> Please change your password immediately after your first login.</p>
-                    </div>
-                    <p style="margin:16px 0 0;font-size:13px;line-height:20px;color:#7b8794;">
-                      © 2026 EuSocial. All rights reserved.
-                    </p>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-        </table>
-      </div>
-    `;
+    const html = renderEmailLayout({
+      logoUrl: preparedLogo.logoSrc,
+      title: 'Tenant Ready to Launch',
+      preheader: `${payload.tenantName} is active. Your login credentials are inside.`,
+      introHtml: `<p style="margin:0;">Your tenant <strong>${emailEscape(payload.tenantName)}</strong> has been successfully created and is now active. Use the credentials below to log in.</p>`,
+      rows: [
+        { label: 'Business Email', value: payload.loginEmail },
+        { label: 'Password', value: payload.adminPassword, monospace: true },
+      ],
+      notice: {
+        title: 'Security notice',
+        text: 'Please change your password immediately after your first login.',
+        variant: 'warning',
+      },
+      cta: { label: 'Go to Portal', url: loginUrl },
+    });
 
     try {
       await transporter.sendMail({
@@ -177,11 +275,61 @@ export class TenantsService {
         replyTo: smtp.replyTo || undefined,
         subject,
         html,
+        attachments: toNodemailerLogoAttachments(preparedLogo.attachment),
       });
 
       this.logger.log(`📧 Tenant credentials email sent to ${payload.recipientEmail}`);
     } finally {
       transporter.close();
+    }
+  }
+
+  private generateAdminPassword(length = 12): string {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const special = '@$!%*?&';
+    const all = upper + lower + digits + special;
+    const pick = (set: string) => set[crypto.randomInt(set.length)];
+    const chars = [pick(upper), pick(lower), pick(digits), pick(special)];
+    while (chars.length < length) {
+      chars.push(pick(all));
+    }
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
+  }
+
+  private async sendCreateTenantEmails(payload: {
+    tenantName: string;
+    subdomain: string;
+    customDomain?: string | null;
+    loginEmail: string;
+    adminPassword: string;
+  }): Promise<{ sent: boolean; recipients: string[]; error: string | null }> {
+    const recipients = payload.loginEmail ? [payload.loginEmail] : [];
+    if (!recipients.length) {
+      return { sent: false, recipients: [], error: 'No recipient email provided' };
+    }
+
+    try {
+      for (const recipientEmail of recipients) {
+        await this.sendTenantCredentialsEmail({
+          tenantName: payload.tenantName,
+          tenantSubdomain: payload.subdomain,
+          customDomain: payload.customDomain,
+          recipientEmail,
+          loginEmail: payload.loginEmail,
+          adminPassword: payload.adminPassword,
+        });
+      }
+      return { sent: true, recipients, error: null };
+    } catch (error) {
+      const message = this.toError(error).message;
+      this.logger.warn(`Tenant created but credentials email was not sent: ${message}`);
+      return { sent: false, recipients, error: message };
     }
   }
 
@@ -192,22 +340,24 @@ export class TenantsService {
       private readonly billingService: BillingService,
   ) {}
 
-  private domainToSubdomain(domain: string): string {
-    const host = String(domain || '')
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .split('/')[0]
-      .replace(/^www\./, '');
-    const firstLabel = host.split('.')[0] || host;
-    return toSubdomainSlug(firstLabel);
-  }
-
   private phoneDisplay(tenant: Tenant): string | null {
     const code = tenant.phoneCountryCode?.trim();
     const number = tenant.phoneNumber?.trim();
     if (!code && !number) return null;
     return [code, number].filter(Boolean).join(' ');
+  }
+
+  /** Empty / undefined → null; otherwise must be a valid IANA zone. */
+  private normalizeTimezone(value?: string | null): string | null {
+    if (value == null) return null;
+    const trimmed = String(value).trim();
+    if (!trimmed) return null;
+    if (!isValidIanaTimeZone(trimmed)) {
+      throw new BadRequestException(
+        `Invalid timezone "${trimmed}". Use an IANA name such as Asia/Karachi or America/New_York.`,
+      );
+    }
+    return trimmed;
   }
 
   private serializeTenant(
@@ -227,8 +377,8 @@ export class TenantsService {
       dbName: tenant.dbName,
       subdomain: tenant.subdomain,
       customDomain: tenant.customDomain ?? null,
-      subdomainUrl: `https://${tenant.subdomain}.eusocial.com`,
-      customDomainUrl: tenant.customDomain ? `https://${tenant.customDomain}` : null,
+      subdomainUrl: this.getTenantAppUrl(tenant.subdomain),
+      customDomainUrl: tenant.customDomain ? this.getTenantAppUrl(tenant.subdomain, tenant.customDomain) : null,
       email: tenant.email ?? null,
       phoneCountryCode: tenant.phoneCountryCode ?? null,
       phoneNumber: tenant.phoneNumber ?? null,
@@ -244,6 +394,7 @@ export class TenantsService {
       city: tenant.city ?? null,
       address: tenant.address ?? null,
       postalCode: tenant.postalCode ?? null,
+      timezone: tenant.timezone ?? null,
       status: tenant.status || 'active',
       plan: extras?.plan ?? null,
       planId: extras?.planId ?? null,
@@ -470,6 +621,11 @@ export class TenantsService {
       if (byDomain) return byDomain;
 
       if (lookup.includes('@')) {
+        const byEmail = await this.tenantRepo.findOne({
+          where: {email: lookup},
+        });
+        if (byEmail) return byEmail;
+
         const emailDomain = lookup.split('@')[1]?.toLowerCase();
         if (emailDomain) {
           const emailSub = emailDomain.split('.')[0];
@@ -495,7 +651,7 @@ export class TenantsService {
     }
   }
 
-  async getTenantConnection(identifier: string): Promise<DataSource> {
+  async resolveTenantContext(identifier: string): Promise<{ tenant: Tenant; connection: DataSource }> {
     const tenant = await this.findOneFlexible(identifier);
     if (!tenant) {
       throw new UnauthorizedException(`Tenant not found for "${identifier}"`);
@@ -508,7 +664,8 @@ export class TenantsService {
     }
 
     try {
-      return await getTenantDataSource(tenant.dbName);
+      const connection = await getTenantDataSource(tenant.dbName);
+      return { tenant, connection };
     } catch (err) {
       console.error(`❌ ERROR connecting tenant DB "${tenant.dbName}"`, err);
       throw new BadRequestException(
@@ -517,10 +674,29 @@ export class TenantsService {
     }
   }
 
-  async create(dto: CreateTenantDto): Promise<ITenantResponse> {
+  async getTenantConnection(identifier: string): Promise<DataSource> {
+    const { connection } = await this.resolveTenantContext(identifier);
+    return connection;
+  }
+
+  async assertTenantAvailable(name: string, domain: string) {
+    return this.ensureUniqueTenant(name, domain);
+  }
+
+  async create(
+    dto: CreateTenantDto,
+    options?: {
+      stripeCustomerId?: string;
+      stripeSubscriptionId?: string;
+      adminPassword?: string;
+    },
+  ): Promise<ITenantResponse> {
     const tenantName = dto.name?.trim();
     if (!tenantName) throw new BadRequestException('Tenant name is required');
-    if (!dto.admin) throw new BadRequestException('Admin user details are required');
+    const businessEmail = dto.email.trim().toLowerCase();
+    // Admin login is always provisioned from tenant name + business email.
+    // Any legacy `admin` block in the request body is stripped before validation.
+    const adminPassword = options?.adminPassword || this.generateAdminPassword();
 
     let dbName = '';
     let tenantRecord: Tenant | null = null;
@@ -535,16 +711,17 @@ export class TenantsService {
         dbName,
         subdomain,
         customDomain: null,
-        email: dto.email.trim().toLowerCase(),
+        email: businessEmail,
         phoneCountryCode: dto.phoneCountryCode?.trim() || null,
         phoneNumber: dto.phoneNumber?.trim() || null,
-        industry: dto.industry?.trim() || null,
+        industry: null,
         description: dto.description?.trim() || null,
         countryId: dto.countryId || null,
         stateId: dto.stateId || null,
         city: dto.city?.trim() || null,
         address: dto.address?.trim() || null,
         postalCode: dto.postalCode?.trim() || null,
+        timezone: this.normalizeTimezone(dto.timezone),
         status: dto.trialDays && dto.trialDays > 0 ? 'trial' : 'active',
       });
       await this.tenantRepo.save(tenantRecord);
@@ -556,26 +733,44 @@ export class TenantsService {
       await tenantConnection.synchronize();
 
       const adminSetup = await this.bootstrapAdmin(tenantConnection, {
-        name: dto.admin.name.trim(),
-        email: dto.admin.email.trim().toLowerCase(),
-        password: dto.admin.password,
+        name: tenantName,
+        email: businessEmail,
+        password: adminPassword,
       });
       await this.bootstrapTenantFormBuilder(tenantConnection, adminSetup.user.id);
 
-      const subscription = await this.billingService.createSubscription({
-        tenantId: tenantRecord.id,
-        planId: dto.planId,
-        billingCycle: dto.billingCycle,
-        trialDays: dto.trialDays,
-        chargeNow: false,
-      });
+      const subscription =
+        options?.stripeCustomerId && options?.stripeSubscriptionId
+          ? await this.billingService.attachCheckoutSubscription({
+              tenantId: tenantRecord.id,
+              planId: dto.planId,
+              billingCycle: dto.billingCycle,
+              trialDays: dto.trialDays,
+              stripeCustomerId: options.stripeCustomerId,
+              stripeSubscriptionId: options.stripeSubscriptionId,
+            })
+          : await this.billingService.createSubscription({
+              tenantId: tenantRecord.id,
+              planId: dto.planId,
+              billingCycle: dto.billingCycle,
+              trialDays: dto.trialDays,
+              chargeNow: false,
+            });
 
       const saved = await this.tenantRepo.findOne({
         where: { id: tenantRecord.id },
         relations: ['country', 'state'],
       });
 
-      return this.buildResponse(saved || tenantRecord, adminSetup, subscription.data);
+      const email = await this.sendCreateTenantEmails({
+        tenantName,
+        subdomain,
+        customDomain: saved?.customDomain || null,
+        loginEmail: businessEmail,
+        adminPassword,
+      });
+
+      return this.buildResponse(saved || tenantRecord, adminSetup, subscription.data, email);
     } catch (error) {
       const err = this.toError(error);
       this.logger.error(`❌ Tenant creation failed for "${tenantName}": ${err.message}`);
@@ -594,10 +789,10 @@ export class TenantsService {
     }
   }
 
-  private async ensureUniqueTenant(name: string, domain: string): Promise<string> {
-    const subdomain = this.domainToSubdomain(domain);
+  private async ensureUniqueTenant(name: string, _domain: string): Promise<string> {
+    const subdomain = toSubdomainSlug(name);
     if (!subdomain) {
-      throw new BadRequestException('Domain is required');
+      throw new BadRequestException('Tenant name is required');
     }
 
     if (await this.tenantRepo.exists({ where: { name } })) {
@@ -605,7 +800,7 @@ export class TenantsService {
     }
 
     if (await this.tenantRepo.exists({ where: { subdomain } })) {
-      throw new ConflictException(`Domain "${domain}" is already in use`);
+      throw new ConflictException(`Tenant slug "${subdomain}" is already in use`);
     }
 
     return subdomain;
@@ -713,6 +908,10 @@ export class TenantsService {
       'edit-job-position',
       'view-job-position',
       'delete-job-position',
+      'create-department',
+      'edit-department',
+      'view-department',
+      'delete-department',
       'create-location',
       'edit-location',
       'view-location',
@@ -725,10 +924,6 @@ export class TenantsService {
       'edit-reporting-group',
       'view-reporting-group',
       'delete-reporting-group',
-      'create-reporting-category',
-      'edit-reporting-category',
-      'view-reporting-category',
-      'delete-reporting-category',
       'create-item',
       'edit-item',
       'view-item',
@@ -737,12 +932,6 @@ export class TenantsService {
       'edit-permission',
       'view-permission',
       'delete-permission',
-      'create-form',
-      'view-form',
-      'edit-form',
-      'delete-form',
-      'publish-form',
-      'submit-form',
       'create-dc-template',
       'view-dc-template',
       'edit-dc-template',
@@ -759,7 +948,13 @@ export class TenantsService {
       defaultPermissions.map(async (permName) => {
         let perm = await permissionRepo.findOne({ where: { name: permName } });
         if (!perm) {
-          perm = permissionRepo.create({ name: permName });
+          perm = permissionRepo.create({
+            name: permName,
+            module: resolvePermissionModuleName(permName),
+          });
+          await permissionRepo.save(perm);
+        } else if (!perm.module) {
+          perm.module = resolvePermissionModuleName(permName);
           await permissionRepo.save(perm);
         }
         return perm;
@@ -793,10 +988,10 @@ export class TenantsService {
       'view-dc-assignment',
       'complete-dc-assignment',
       'view-dc-template',
-      'submit-form',
       'view-item',
       'view-location',
       'view-job-position',
+      'view-department',
     ];
     const employeePermissions = permissions.filter((p) =>
       employeePermissionNames.includes(p.name),
@@ -906,15 +1101,37 @@ export class TenantsService {
           label: item.label,
           name: item.name,
           fieldTypeName: item.type,
+          ...(item.type === 'image' ? { type: 'image' } : {}),
           placeholder: item.placeholder ?? 'Placeholder text',
           helpText: item.helpText ?? null,
           isRequired: item.isRequired ?? false,
+          // isEditable=false locks the field in form builder (cannot delete).
+          // isReadonly controls fillability on create/edit forms.
           isEditable: item.isEditable ?? true,
           isUnique: item.isUnique ?? false,
-          isReadonly: !(item.isEditable ?? true),
+          isReadonly: false,
           isSystemField: item.isSystemField ?? false,
           systemMappingKey: item.isSystemField ? (item.systemMappingKey ?? item.key) : null,
           isShow: item.isShow ?? true,
+          ...toggleFieldSchemaExtras(item),
+          ...(item.type === 'image'
+            ? {
+                referenceImages:
+                  item.referenceImages ??
+                  (item.referenceImage != null
+                    ? Array.isArray(item.referenceImage)
+                      ? item.referenceImage
+                      : [item.referenceImage]
+                    : item.defaultValue != null
+                      ? Array.isArray(item.defaultValue)
+                        ? item.defaultValue
+                        : [item.defaultValue]
+                      : []),
+                multiple: item.multiple ?? false,
+                minFiles: item.minFiles ?? null,
+                maxFiles: item.maxFiles ?? (item.multiple ? 5 : 1),
+              }
+            : {}),
           ...(item.optionSource ? { optionSource: item.optionSource } : {}),
           sortOrder: index,
           ...(item.type === 'dropdown' || item.options?.length
@@ -940,12 +1157,11 @@ export class TenantsService {
     tenant: Tenant,
     adminSetup?: IAdminSetup,
     subscription?: any,
+    email?: { sent: boolean; recipients: string[]; error: string | null },
   ): ITenantResponse {
     if (!adminSetup) {
       throw new InternalServerErrorException('Admin setup missing.');
     }
-
-    const { user, role } = adminSetup;
 
     return {
       success: true,
@@ -960,19 +1176,19 @@ export class TenantsService {
         }),
         database: tenant.dbName,
         subscription: subscription || null,
-        admin: {
-          name: user.name || '',
-          email: user.email || '',
-          password: adminSetup.plainPassword,
-          role: {
-            id: role.id,
-            name: role.name,
-            permissions: role.permissions.map((p) => ({
-              id: p.id,
-              name: p.name,
-            })),
-          },
+        stripe: {
+          configured: Boolean(process.env.STRIPE_SECRET_KEY?.trim()),
+          customerId: subscription?.stripeCustomerId || null,
+          subscriptionId: subscription?.stripeSubscriptionId || null,
         },
+        credentialsEmail: {
+          sent: email?.sent ?? false,
+          recipients: email?.recipients ?? [],
+          error: email?.error ?? null,
+        },
+        loginUrl: this.getTenantLoginUrl(tenant.subdomain, tenant.customDomain),
+        loginApiUrl: this.getTenantLoginApiUrl(tenant.subdomain),
+        tenantSlug: tenant.subdomain,
       },
     };
   }
@@ -986,6 +1202,8 @@ export class TenantsService {
 
       const dbName = tenant.dbName;
       this.logger.log(`🧹 Preparing to delete tenant "${tenant.name}" and DB "${dbName}"`);
+
+      await this.billingService.cancelSubscriptionsForTenantDeletion(tenant.id);
 
       if (tenantConnections[dbName]) {
         const conn = tenantConnections[dbName];
@@ -1083,13 +1301,10 @@ export class TenantsService {
           throw new ConflictException(`Tenant "${name}" already exists`);
         }
         tenant.name = name;
-      }
-
-      if (dto.domain !== undefined) {
-        const subdomain = this.domainToSubdomain(dto.domain);
-        const taken = await this.tenantRepo.exists({ where: { subdomain } });
-        if (taken && subdomain !== tenant.subdomain) {
-          throw new ConflictException(`Domain "${dto.domain}" is already in use`);
+        const subdomain = toSubdomainSlug(name);
+        const subdomainTaken = await this.tenantRepo.exists({ where: { subdomain } });
+        if (subdomainTaken && subdomain !== tenant.subdomain) {
+          throw new ConflictException(`Tenant slug "${subdomain}" is already in use`);
         }
         tenant.subdomain = subdomain;
       }
@@ -1104,6 +1319,7 @@ export class TenantsService {
       if (dto.city !== undefined) tenant.city = dto.city.trim() || null;
       if (dto.address !== undefined) tenant.address = dto.address.trim() || null;
       if (dto.postalCode !== undefined) tenant.postalCode = dto.postalCode.trim() || null;
+      if (dto.timezone !== undefined) tenant.timezone = this.normalizeTimezone(dto.timezone);
       if (dto.customDomain !== undefined) tenant.customDomain = dto.customDomain.trim() || null;
 
       const saved = await this.tenantRepo.save(tenant).catch((dbError) => {

@@ -3,7 +3,6 @@ import { Type } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
-  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -11,11 +10,8 @@ import {
   MaxLength,
   Min,
   MinLength,
-  ValidateNested,
 } from 'class-validator';
 import { BillingCycle } from '../../billing/entities';
-import { TENANT_INDUSTRIES } from '../tenant-industries';
-import { CreateTenantAdminDto } from './create-tenant-admin.dto';
 
 export class CreateTenantDto {
   @ApiProperty({ example: 'Acme Corporation' })
@@ -27,14 +23,17 @@ export class CreateTenantDto {
 
   @ApiProperty({
     example: 'acme.com',
-    description: 'Tenant domain. Used as subdomain, e.g. acme.eusocial.com',
+    description: 'Organization website domain (informational). The tenant login URL uses the tenant name as the subdomain, e.g. hostinger.eusocial.thebetawebsite.com',
   })
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)
   domain!: string;
 
-  @ApiProperty({ example: 'hello@acme.com' })
+  @ApiProperty({
+    example: 'hello@acme.com',
+    description: 'Business email. Used as the tenant admin login email.',
+  })
   @IsEmail()
   @IsNotEmpty()
   email!: string;
@@ -50,12 +49,6 @@ export class CreateTenantDto {
   @IsString()
   @MaxLength(30)
   phoneNumber?: string;
-
-  @ApiPropertyOptional({ example: 'Restaurant', enum: TENANT_INDUSTRIES })
-  @IsOptional()
-  @IsString()
-  @IsIn([...TENANT_INDUSTRIES])
-  industry?: string;
 
   @ApiPropertyOptional({ example: 'Multi-location restaurant group', maxLength: 500 })
   @IsOptional()
@@ -95,6 +88,16 @@ export class CreateTenantDto {
   @MaxLength(20)
   postalCode?: string;
 
+  @ApiPropertyOptional({
+    example: 'Asia/Karachi',
+    description:
+      'IANA timezone for data-collection frequency wall-clock times. When omitted, defaults to UTC.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timezone?: string;
+
   @ApiProperty({ example: 2, description: 'Selected subscription plan id' })
   @Type(() => Number)
   @IsInt()
@@ -112,9 +115,4 @@ export class CreateTenantDto {
   @IsInt()
   @Min(0)
   trialDays?: number;
-
-  @ApiProperty({ type: CreateTenantAdminDto })
-  @ValidateNested()
-  @Type(() => CreateTenantAdminDto)
-  admin!: CreateTenantAdminDto;
 }

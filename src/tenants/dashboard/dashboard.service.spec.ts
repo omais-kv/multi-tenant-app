@@ -46,9 +46,7 @@ describe('Tenant DashboardService', () => {
 
   it('returns employee dashboard for tenant_user account type', async () => {
     const dueToday = new Date();
-    dueToday.setHours(18, 0, 0, 0);
-    const dueTomorrow = new Date(dueToday);
-    dueTomorrow.setDate(dueTomorrow.getDate() + 1);
+    dueToday.setUTCHours(0, 0, 0, 0);
 
     userRepo.findOne.mockResolvedValue({
       id: 10,
@@ -71,17 +69,10 @@ describe('Tenant DashboardService', () => {
           dueAt: dueToday,
           template: {
             name: 'Store Daily Checklist',
+            status: 'active',
+            isActive: true,
+            deletedAt: null,
             schema: { category: 'Store Operations' },
-          },
-        },
-        {
-          id: 42,
-          templateId: 8,
-          status: AssignmentStatus.IN_PROGRESS,
-          dueAt: dueTomorrow,
-          template: {
-            name: 'Inventory Report',
-            schema: { category: 'Inventory Management' },
           },
         },
       ])
@@ -89,14 +80,24 @@ describe('Tenant DashboardService', () => {
         {
           id: 42,
           updatedAt: new Date('2026-08-12T12:05:00.000Z'),
-          template: { name: 'Inventory Report' },
+          template: {
+            name: 'Inventory Report',
+            status: 'active',
+            isActive: true,
+            deletedAt: null,
+          },
         },
       ])
       .mockResolvedValueOnce([
         {
           id: 45,
           createdAt: new Date('2026-08-12T11:30:00.000Z'),
-          template: { name: 'Store Weekly Audit' },
+          template: {
+            name: 'Store Weekly Audit',
+            status: 'active',
+            isActive: true,
+            deletedAt: null,
+          },
         },
       ]);
 
@@ -125,10 +126,15 @@ describe('Tenant DashboardService', () => {
     expect(data.stats.inProgress.value).toBe(3);
     expect(data.stats.completed.value).toBe(12);
     expect(data.stats.overdue.value).toBe(1);
+    expect(data.todaysAssignments).toHaveLength(1);
     expect(data.todaysAssignments[0].title).toBe('Store Daily Checklist');
     expect(data.todaysAssignments[0].dueLabel).toBe('Due Today');
     expect(data.todaysAssignments[0].priority).toBe('high');
     expect(data.recentActivity[0].type).toBe('submitted');
+
+    const todayAssignmentsQuery = assignmentRepo.find.mock.calls[0][0];
+    expect(todayAssignmentsQuery.where.dueAt).toBeDefined();
+    expect(todayAssignmentsQuery.where.assigneeUserId).toBe(10);
   });
 
   it('returns admin ops dashboard for tenant_admin account type', async () => {
@@ -157,5 +163,107 @@ describe('Tenant DashboardService', () => {
     expect(data.overview.totalUsers).toBe(48);
     expect(data.overview.totalForms).toBe(19);
     expect(data.welcome).toBeUndefined();
+  });
+
+  it('labels same-day UTC midnight dueAts as Due Today even when status is overdue', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-09-16T12:25:00.000Z'));
+
+    userRepo.findOne.mockResolvedValue({
+      id: 10,
+      name: 'Omais Ahmed',
+      role: { name: 'Employee', permissions: [{ name: 'view-dc-assignment' }] },
+    });
+
+    assignmentRepo.count
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(1);
+
+    assignmentRepo.find
+      .mockResolvedValueOnce([
+        {
+          id: 41,
+          templateId: 7,
+          status: AssignmentStatus.OVERDUE,
+          dueAt: new Date('2026-09-16T00:00:00.000Z'),
+          template: {
+            name: 'Daily Kitchen Checklist',
+            status: 'active',
+            isActive: true,
+            deletedAt: null,
+            schema: { category: 'Kitchen' },
+          },
+        },
+      ])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+
+    submissionRepo.find.mockResolvedValue([]);
+
+    const result = await service.getDashboard({
+      tenantConnection: connection,
+      tenantId: 'brian',
+      user: { id: 10 },
+    });
+    const data = result.data as any;
+
+    expect(data.todaysAssignments).toHaveLength(1);
+    expect(data.todaysAssignments[0].dueLabel).toBe('Due Today');
+    expect(data.todaysAssignments[0].status).toBe(AssignmentStatus.OVERDUE);
+    expect(data.todaysAssignments[0].priority).toBe('high');
+
+    jest.useRealTimers();
+  });
+
+  it('labels past calendar-day dueAts as Overdue', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-09-16T12:25:00.000Z'));
+
+    userRepo.findOne.mockResolvedValue({
+      id: 10,
+      name: 'Omais Ahmed',
+      role: { name: 'Employee', permissions: [{ name: 'view-dc-assignment' }] },
+    });
+
+    assignmentRepo.count
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(1);
+
+    assignmentRepo.find
+      .mockResolvedValueOnce([
+        {
+          id: 42,
+          templateId: 8,
+          status: AssignmentStatus.PENDING,
+          dueAt: new Date('2026-09-15T00:00:00.000Z'),
+          template: {
+            name: 'Yesterday Checklist',
+            status: 'active',
+            isActive: true,
+            deletedAt: null,
+            schema: { category: 'Kitchen' },
+          },
+        },
+      ])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+
+    submissionRepo.find.mockResolvedValue([]);
+
+    const result = await service.getDashboard({
+      tenantConnection: connection,
+      tenantId: 'brian',
+      user: { id: 10 },
+    });
+    const data = result.data as any;
+
+    expect(data.todaysAssignments[0].dueLabel).toBe('Overdue');
+    expect(data.todaysAssignments[0].priority).toBe('high');
+
+    jest.useRealTimers();
   });
 });

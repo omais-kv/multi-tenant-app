@@ -3,15 +3,16 @@ import {
   FormsController,
   VersionsController,
 } from './controllers';
-import { PermissionsGuard } from './guards';
 import {
   AuditLogService,
   DynamicFieldsService,
   FormsService,
   VersionsService,
 } from './services';
+import { UploadsModule } from '../uploads/uploads.module';
 
 @Module({
+  imports: [UploadsModule],
   controllers: [
     FormsController,
     VersionsController,
@@ -21,7 +22,6 @@ import {
     VersionsService,
     AuditLogService,
     DynamicFieldsService,
-    PermissionsGuard,
   ],
   exports: [FormsService, DynamicFieldsService],
 })

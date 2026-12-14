@@ -1,5 +1,6 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { CONDITIONAL_RULES_SWAGGER_EXAMPLE } from './conditional-rules.example';
 
 export const TenantDataCollectionTemplateVersionsSwagger = {
   Tags: () => ApiTags('Data Collection - Template Versions'),
@@ -45,10 +46,11 @@ export const TenantDataCollectionTemplateVersionsSwagger = {
               templateId: 1,
               versionNumber: 2,
               schemaSnapshot: {
-                assign: { users: [1], jobPosition: [2] },
-                report: { users: [3], jobPosition: [1] },
+                assign: { mode: 'individual', users: null, jobPosition: [2] },
+                report: { mode: 'shared', users: null, jobPosition: [1] },
                 frequency: { type: 'recurring', startDate: '2026-07-17', schedule: { interval: 1, unit: 'month', repeat: 12 } },
                 sections: [{ id: 'sec_001', type: 'responseForm', name: 'Response Form', sortOrder: 1, rows: [] }],
+                conditionalRules: CONDITIONAL_RULES_SWAGGER_EXAMPLE,
               },
               isActive: false,
               createdBy: 1,

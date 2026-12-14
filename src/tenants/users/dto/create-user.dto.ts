@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsBoolean,
   IsEmail,
   IsNotEmpty,
   IsNumber,
@@ -38,4 +39,8 @@ export class CreateUserDto {
   @IsOptional()
   @IsNumber({}, { message: 'Job position ID must be numeric if provided.' })
   job_position_id?: number;
+
+  @IsOptional()
+  @IsBoolean({ message: 'Active must be true or false.' })
+  is_active?: boolean;
 }

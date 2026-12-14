@@ -1,5 +1,5 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
-import { In, MoreThanOrEqual, Not } from 'typeorm';
+import { Between, In, MoreThanOrEqual, Not } from 'typeorm';
 import { User } from '../users/entities';
 import { Item } from '../items/entities';
 import { Vendor } from '../vendors/entities';
@@ -10,6 +10,7 @@ import {
   DataCollectionSubmission,
   DataCollectionTemplate,
   SubmissionStatus,
+  TemplateStatus,
 } from '../data-collection/entities';
 import { ReportingGroup } from '../reporting-groups/entities';
 
@@ -35,10 +36,13 @@ export class DashboardService {
     return `${months} month${months === 1 ? '' : 's'} ago`;
   }
 
-  private startOfDay(date = new Date()): Date {
-    const next = new Date(date);
-    next.setHours(0, 0, 0, 0);
-    return next;
+  /** UTC midnight — matches how assignment dueAt values are materialized. */
+  private startOfDayUtc(date = new Date()): Date {
+    return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  }
+
+  private endOfDayUtc(date = new Date()): Date {
+    return new Date(this.startOfDayUtc(date).getTime() + 24 * 60 * 60 * 1000 - 1);
   }
 
   private startOfMonth(date = new Date()): Date {
@@ -46,13 +50,14 @@ export class DashboardService {
   }
 
   private dayDiffFromToday(dueAt: Date, now = new Date()): number {
-    const due = this.startOfDay(dueAt).getTime();
-    const today = this.startOfDay(now).getTime();
+    const due = this.startOfDayUtc(dueAt).getTime();
+    const today = this.startOfDayUtc(now).getTime();
     return Math.round((due - today) / (24 * 60 * 60 * 1000));
   }
 
-  private formatDueLabel(dueAt: Date, status: AssignmentStatus, now = new Date()): string {
-    if (status === AssignmentStatus.OVERDUE || this.dayDiffFromToday(dueAt, now) < 0) {
+  private formatDueLabel(dueAt: Date, _status: AssignmentStatus, now = new Date()): string {
+    // Prefer calendar day over stored status — dueAt is UTC midnight of the due day.
+    if (this.dayDiffFromToday(dueAt, now) < 0) {
       return 'Overdue';
     }
     const diff = this.dayDiffFromToday(dueAt, now);
@@ -62,8 +67,8 @@ export class DashboardService {
     return 'Due Today';
   }
 
-  private resolvePriority(dueAt: Date, status: AssignmentStatus, now = new Date()): AssignmentPriority {
-    if (status === AssignmentStatus.OVERDUE || this.dayDiffFromToday(dueAt, now) < 0) {
+  private resolvePriority(dueAt: Date, _status: AssignmentStatus, now = new Date()): AssignmentPriority {
+    if (this.dayDiffFromToday(dueAt, now) < 0) {
       return 'high';
     }
     const diff = this.dayDiffFromToday(dueAt, now);
@@ -133,6 +138,15 @@ export class DashboardService {
     return 'Data Collection';
   }
 
+  private isEmployeeVisibleTemplate(template?: DataCollectionTemplate | null): boolean {
+    return Boolean(
+      template &&
+        !template.deletedAt &&
+        template.isActive &&
+        template.status === TemplateStatus.ACTIVE,
+    );
+  }
+
   private humanizeAction(action: string, entityType: string): { title: string; description: string } {
     const entity = String(entityType || 'record').replace(/_/g, ' ');
     const act = String(action || 'updated').toLowerCase();
@@ -197,6 +211,8 @@ export class DashboardService {
     const submissionRepo = connection.getRepository(DataCollectionSubmission);
     const now = new Date();
     const monthStart = this.startOfMonth(now);
+    const startOfToday = this.startOfDayUtc(now);
+    const endOfToday = this.endOfDayUtc(now);
     const actorId = user.id;
 
     const openStatuses = [
@@ -230,6 +246,7 @@ export class DashboardService {
           where: {
             assigneeUserId: actorId,
             status: In(openStatuses),
+            dueAt: Between(startOfToday, endOfToday),
           },
           relations: ['template'],
           order: { dueAt: 'ASC' },
@@ -259,7 +276,9 @@ export class DashboardService {
         }),
       ]);
 
-    const todaysAssignments = todayAssignments.map((assignment) => {
+    const todaysAssignments = todayAssignments
+      .filter((assignment) => this.isEmployeeVisibleTemplate(assignment.template))
+      .map((assignment) => {
       const title = assignment.template?.name || 'Assignment';
       return {
         id: assignment.id,
@@ -310,6 +329,7 @@ export class DashboardService {
     }
 
     for (const assignment of recentStarted) {
+      if (!this.isEmployeeVisibleTemplate(assignment.template)) continue;
       const title = assignment.template?.name || 'assignment';
       activityMap.set(`started-${assignment.id}`, {
         id: `started-${assignment.id}`,
@@ -322,6 +342,7 @@ export class DashboardService {
     }
 
     for (const assignment of recentAssigned) {
+      if (!this.isEmployeeVisibleTemplate(assignment.template)) continue;
       const title = assignment.template?.name || 'assignment';
       activityMap.set(`assigned-${assignment.id}`, {
         id: `assigned-${assignment.id}`,

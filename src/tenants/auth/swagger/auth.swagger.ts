@@ -47,6 +47,7 @@ export const TenantAuthLoginDocs = () =>
                     tenant_slug: 'kingdomvision',
                     tenant: 'tenant_kingdomvision',
                     plan: { id: 1, name: 'Basic', slug: 'basic' },
+                    timezone: 'Asia/Karachi',
                     allowedModules: [
                         'dashboard',
                         'users',
@@ -67,6 +68,7 @@ export const TenantAuthLoginDocs = () =>
                         email: 'admin@kingdomvision.com',
                         name: 'Administrator',
                         account_type: 'tenant_admin',
+                        timezone: 'Asia/Karachi',
                         job_position: {
                             id: 2,
                             name: 'Store Manager',
@@ -77,10 +79,21 @@ export const TenantAuthLoginDocs = () =>
                             createdAt: '2026-04-14T00:52:55.371Z',
                             updatedAt: '2026-04-14T17:26:41.358Z',
                             permissions: [
-                                {id: 1, name: 'create-user'},
-                                {id: 2, name: 'view-job-position'},
-                                {id: 5, name: 'edit-location'},
-                                {id: 6, name: 'view-location'},
+                                {
+                                    module: { name: 'User' },
+                                    permissions: [{ id: 1, name: 'Create' }],
+                                },
+                                {
+                                    module: { name: 'Job Position' },
+                                    permissions: [{ id: 2, name: 'View' }],
+                                },
+                                {
+                                    module: { name: 'Location' },
+                                    permissions: [
+                                        { id: 5, name: 'Edit' },
+                                        { id: 6, name: 'View' },
+                                    ],
+                                },
                             ],
                         },
                     },
@@ -136,6 +149,7 @@ export const TenantAuthGetUserDocs = () =>
                     tenant_slug: 'kingdomvision',
                     tenant: 'tenant_kingdomvision',
                     plan: { id: 1, name: 'Basic', slug: 'basic' },
+                    timezone: 'Asia/Karachi',
                     allowedModules: [
                         'dashboard',
                         'users',
@@ -155,6 +169,7 @@ export const TenantAuthGetUserDocs = () =>
                         email: 'admin@kingdomvision.com',
                         email_verified: true,
                         account_type: 'tenant_admin',
+                        timezone: 'Asia/Karachi',
                         job_position: {
                             id: 2,
                             name: 'Store Manager',
@@ -163,8 +178,14 @@ export const TenantAuthGetUserDocs = () =>
                             id: 1,
                             name: 'Senior Manager',
                             permissions: [
-                                {id: 1, name: 'create-user'},
-                                {id: 2, name: 'view-job-position'},
+                                {
+                                    module: { name: 'User' },
+                                    permissions: [{ id: 1, name: 'Create' }],
+                                },
+                                {
+                                    module: { name: 'Job Position' },
+                                    permissions: [{ id: 2, name: 'View' }],
+                                },
                             ],
                         },
                         is_system: false,
@@ -338,7 +359,8 @@ export const TenantAuthRefreshTokenDocs = () =>
     applyDecorators(
         ApiOperation({
             summary: 'Rotate refresh token',
-            description: 'Exchanges a valid tenant refresh token for a new access token and a rotated refresh token.',
+            description:
+                'Exchanges a valid tenant refresh token for a new access token and a rotated refresh token. Response includes the same `user` block as login (fresh permissions).',
         }),
         ApiBody({
             type: RefreshTokenDto,
@@ -356,6 +378,7 @@ export const TenantAuthRefreshTokenDocs = () =>
                     tenant_slug: 'kingdomvision',
                     tenant: 'tenant_kingdomvision',
                     plan: { id: 1, name: 'Basic', slug: 'basic' },
+                    timezone: 'Asia/Karachi',
                     allowedModules: [
                         'dashboard',
                         'users',
@@ -369,12 +392,63 @@ export const TenantAuthRefreshTokenDocs = () =>
                     refreshToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh',
                     expires_in: '2h',
                     refresh_expires_in_days: 7,
+                    user: {
+                        id: 1,
+                        email: 'admin@tenant.com',
+                        name: 'Admin',
+                        email_verified: true,
+                        account_type: 'tenant_admin',
+                        timezone: 'Asia/Karachi',
+                        job_position: { id: 2, name: 'Manager' },
+                        role: { id: 1, name: 'Admin', permissions: [] },
+                    },
                 },
             },
         }),
         ApiResponse({
             status: 401,
             description: 'Refresh token is invalid or expired.',
+        }),
+    );
+
+export const TenantAuthResyncSessionDocs = () =>
+    applyDecorators(
+        ApiBearerAuth('access-token'),
+        ApiOperation({
+            summary: 'Resync session permissions',
+            description:
+                'Re-issues access and refresh tokens from the current access JWT after job-position/role permission changes. Use when the realtime event `permissions.changed` arrives (refresh tokens were revoked).',
+        }),
+        ApiResponse({
+            status: 200,
+            description: 'Session resynced with fresh permissions.',
+            schema: {
+                example: {
+                    success: true,
+                    message: 'Session permissions resynced successfully.',
+                    user_type: 'tenant',
+                    account_type: 'tenant_user',
+                    tenant_slug: 'kingdomvision',
+                    accessToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.access',
+                    refreshToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh',
+                    expires_in: '2h',
+                    refresh_expires_in_days: 7,
+                    user: {
+                        id: 10,
+                        email: 'employee@tenant.com',
+                        name: 'Employee',
+                        email_verified: true,
+                        account_type: 'tenant_user',
+                        timezone: 'Asia/Karachi',
+                        job_position: { id: 3, name: 'Staff' },
+                        role: { id: 2, name: 'Employee', permissions: [] },
+                    },
+                },
+            },
+        }),
+        ApiResponse({
+            status: 401,
+            description: 'Access token missing or invalid.',
         }),
     );
 

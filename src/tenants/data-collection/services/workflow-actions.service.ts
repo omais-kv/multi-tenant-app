@@ -1,8 +1,28 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { In } from 'typeorm';
 import * as nodemailer from 'nodemailer';
 import { User } from '../../users/entities';
-import { DynamicModule, EntityDynamicData } from '../../form-builder/entities';
+import { Item } from '../../items/entities';
+import { emailEscape, renderEmailLayout } from '../../../mail/utils/email-layout.util';
+import {
+  prepareEmailLogo,
+  toNodemailerLogoAttachments,
+  type PreparedEmailLogo,
+} from '../../../mail/utils/email-logo.util';
+import {
+  AssignmentType,
+  ManagerRequestKind,
+  ManagerRequestStatus,
+  WorkflowActionType,
+} from '../entities/enums';
+import { DcManagerRequest } from '../entities/dc-manager-request.entity';
+import { DcWorkflowExecution } from '../entities/dc-workflow-execution.entity';
+import {
+  parseExclusiveAssignReportTargets,
+  resolveAssignReportMode,
+} from '../utils/assignment-completion.util';
+import { extractRequestDisplay } from '../utils/workflow-operators.util';
+import { WorkflowRuleEngineService } from './workflow-rule-engine.service';
 
 export type DcMailRecipient = {
   id: number;
@@ -29,6 +49,8 @@ type SmtpConfig = {
 export class WorkflowActionsService {
   private readonly logger = new Logger(WorkflowActionsService.name);
 
+  constructor(@Optional() private readonly ruleEngine?: WorkflowRuleEngineService) {}
+
   private getEnvValue(...keys: string[]): string | undefined {
     for (const key of keys) {
       const value = process.env[key]?.trim();
@@ -38,17 +60,56 @@ export class WorkflowActionsService {
   }
 
   private getFrontendBaseUrl(): string {
-    const configured = this.getEnvValue('FRONTEND_URL');
+    const configured = this.getEnvValue('FRONTEND_URL', 'APP_FRONTEND_URL');
     if (configured) return configured.replace(/\/+$/, '');
-    return 'https://eusocial-admin.vercel.app';
+    return 'http://localhost:4200';
   }
 
-  private getLogoUrl(): string {
-    return `${this.getFrontendBaseUrl()}/assets/eusocial-logo.png`;
+  private getPlatformHost(): string {
+    const explicit = this.getEnvValue('PLATFORM_DOMAIN');
+    if (explicit) return explicit.replace(/^\./, '').replace(/\/+$/, '');
+
+    try {
+      return new URL(this.getFrontendBaseUrl()).hostname.replace(/^(www|admin)\./, '');
+    } catch {
+      return 'eusocial.thebetawebsite.com';
+    }
   }
 
-  private getTenantLoginUrl(): string {
-    return `${this.getFrontendBaseUrl()}/tenant/login`;
+  private getTenantAppUrl(subdomain: string, customDomain?: string | null): string {
+    if (customDomain?.trim()) {
+      const host = customDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+      const protocol = host.includes('localhost') ? 'http' : 'https';
+      return `${protocol}://${host}`;
+    }
+
+    let protocol = 'https';
+    let port = '';
+    try {
+      const frontend = new URL(this.getFrontendBaseUrl());
+      protocol = frontend.protocol.replace(':', '') || 'https';
+      port = frontend.port ? `:${frontend.port}` : '';
+    } catch {
+      protocol = 'https';
+    }
+
+    return `${protocol}://${subdomain}.${this.getPlatformHost()}${port}`;
+  }
+
+  /** Tenant workspace URL, e.g. https://folio3.eusocial.thebetawebsite.com/ */
+  private getTenantLoginUrl(req?: any): string {
+    const slug = String(
+      req?.tenant?.subdomain || req?.tenantId || req?.tenantSlug || '',
+    )
+      .trim()
+      .toLowerCase();
+    const customDomain = req?.tenant?.customDomain || req?.customDomain || null;
+
+    if (slug && !/^\d+$/.test(slug)) {
+      return `${this.getTenantAppUrl(slug, customDomain)}/`;
+    }
+
+    return `${this.getFrontendBaseUrl()}/`;
   }
 
   /** Display as `06-Aug-2026 10:02` (local server time). */
@@ -103,44 +164,33 @@ export class WorkflowActionsService {
     };
   }
 
-  private wrapHtml(title: string, intro: string, rowsHtml: string, ctaLabel: string): string {
-    const logoUrl = this.getLogoUrl();
-    const loginUrl = this.getTenantLoginUrl();
-    return `
-  <div style="margin:0;padding:0;background:#f5f8fb;font-family:Arial,Helvetica,sans-serif;">
-    <table width="100%" cellpadding="0" cellspacing="0" style="background:#f5f8fb;padding:24px 0;">
-      <tr>
-        <td align="center">
-          <table width="640" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e5eaf1;">
-            <tr>
-              <td style="padding:24px 28px;background:#101820;">
-                <img src="${logoUrl}" alt="EuSocial" style="height:50px;display:block;" />
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:30px 28px 22px;color:#1f2d3d;">
-                <h2 style="margin:0 0 10px;font-size:22px;line-height:30px;color:#0b2948;">${title}</h2>
-                <p style="margin:0 0 16px;font-size:15px;line-height:24px;color:#334e68;">${intro}</p>
-                <table width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 18px;border:1px solid #e8edf3;border-radius:10px;">
-                  ${rowsHtml}
-                </table>
-                <a href="${loginUrl}" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#ff9900;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">${ctaLabel}</a>
-                <p style="margin:16px 0 0;font-size:13px;line-height:20px;color:#7b8794;">
-                  © 2026 EuSocial. All rights reserved.
-                </p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </div>`;
+  private wrapHtml(
+    title: string,
+    intro: string,
+    rows: Array<{ label: string; value: string }>,
+    ctaLabel: string,
+    logoSrc: string,
+    ctaUrl: string,
+  ): string {
+    return renderEmailLayout({
+      logoUrl: logoSrc,
+      title,
+      preheader: title,
+      introHtml: `<p style="margin:0;">${intro}</p>`,
+      rows: rows.map((row) => ({
+        label: row.label,
+        value: row.value,
+      })),
+      stackedRows: true,
+      cta: { label: ctaLabel, url: ctaUrl },
+    });
   }
 
   private async sendDirectSmtpMail(options: {
     to: string;
     subject: string;
     html: string;
+    logo?: PreparedEmailLogo;
   }): Promise<{ status: string; detail?: string }> {
     try {
       const smtp = this.resolveSmtpConfig();
@@ -152,6 +202,7 @@ export class WorkflowActionsService {
         };
       }
 
+      const preparedLogo = options.logo || (await prepareEmailLogo());
       const transporter = nodemailer.createTransport({
         host: smtp.host,
         port: smtp.port,
@@ -167,6 +218,7 @@ export class WorkflowActionsService {
         replyTo: smtp.replyTo || undefined,
         subject: options.subject,
         html: options.html,
+        attachments: toNodemailerLogoAttachments(preparedLogo.attachment),
       });
 
       this.logger.log(`DC email sent to ${options.to} messageId=${info.messageId}`);
@@ -186,62 +238,119 @@ export class WorkflowActionsService {
       submissionId: number;
       schema: Record<string, any>;
       submittedBy: number | null;
+      answers?: Record<string, any>;
+      templateVersionId?: number;
     },
-  ): Promise<{ actions: Array<{ type: string; status: string; detail?: string }> }> {
+  ): Promise<{ actions: Array<{ type: string; status: string; detail?: string; mode?: string }> }> {
     const schema = context.schema || {};
-    const configured: Array<{ type: string; [key: string]: any }> = Array.isArray(
-      schema.workflow?.actions,
-    )
-      ? schema.workflow.actions
-      : [{ type: 'notify', targets: 'report' }];
-
-    const results: Array<{ type: string; status: string; detail?: string }> = [];
     const submitter = await this.resolveUser(req, context.submittedBy);
-    const submittedAt = new Date().toISOString();
-    const templateName = context.templateName || `Template #${context.templateId}`;
+    const rules = Array.isArray(schema.conditionalRules) ? schema.conditionalRules : null;
+
+    if (!rules) {
+      const configured: Array<{ type: string; [key: string]: any }> = Array.isArray(
+        schema.workflow?.actions,
+      )
+        ? schema.workflow.actions
+        : [{ type: 'notify', targets: 'report' }];
+      return this.runLegacyActions(req, context, schema, configured, submitter);
+    }
+
+    const engine = this.ruleEngine ?? new WorkflowRuleEngineService();
+    const results: Array<{ type: string; status: string; detail?: string; mode?: string }> = [];
+    const answers = context.answers || {};
+    let notified = false;
+
+    for (const rule of rules) {
+      const evaluation = await engine.evaluateRule(req, rule, answers, schema);
+      const actionsFired: Array<{ id?: string; type?: string; status: string }> = [];
+
+      if (evaluation.matched) {
+        for (const action of Array.isArray(rule.actions) ? rule.actions : []) {
+          const type = String(action?.type || '');
+          if (type === WorkflowActionType.SEND_NOTIFICATION || type === WorkflowActionType.NOTIFY) {
+            const portalRow = await this.createManagerRequest(
+              req,
+              context,
+              schema,
+              action,
+              rule,
+              submitter,
+            );
+            results.push({
+              type: 'notificationRequest',
+              status: portalRow.status,
+              detail: portalRow.detail,
+            });
+            actionsFired.push({
+              id: action.id,
+              type: 'notificationRequest',
+              status: portalRow.status,
+            });
+
+            if (!notified) {
+              const notifyResult = await this.notifyReportRecipients(req, context, schema, submitter);
+              results.push(notifyResult);
+              notified = true;
+              actionsFired.push({ id: action.id, type, status: notifyResult.status });
+            } else {
+              actionsFired.push({ id: action.id, type, status: 'deduped' });
+              results.push({ type, status: 'deduped', detail: `rule=${evaluation.ruleId}` });
+            }
+            continue;
+          }
+
+          if (
+            type === WorkflowActionType.PURCHASE_REQUEST ||
+            type === WorkflowActionType.MAINTENANCE_REQUEST
+          ) {
+            const created = await this.createManagerRequest(
+              req,
+              context,
+              schema,
+              action,
+              rule,
+              submitter,
+            );
+            actionsFired.push({ id: action.id, type, status: created.status });
+            results.push({ type, status: created.status, detail: created.detail });
+            continue;
+          }
+
+          actionsFired.push({ id: action?.id, type: type || 'unknown', status: 'skipped' });
+          results.push({ type: type || 'unknown', status: 'skipped' });
+        }
+      } else {
+        results.push({
+          type: 'rule',
+          status: evaluation.skipReason || 'no_match',
+          detail: `rule=${evaluation.ruleId}`,
+        });
+      }
+
+      await this.recordExecution(req, context, evaluation, actionsFired);
+    }
+
+    return { actions: results };
+  }
+
+  private async runLegacyActions(
+    req: any,
+    context: {
+      templateId: number;
+      templateName: string;
+      assignmentId: number;
+      submissionId: number;
+      submittedBy: number | null;
+    },
+    schema: Record<string, any>,
+    configured: Array<{ type: string; [key: string]: any }>,
+    submitter: DcMailRecipient | null,
+  ) {
+    const results: Array<{ type: string; status: string; detail?: string; mode?: string }> = [];
 
     for (const action of configured) {
       if (action.type === 'notify') {
-        const recipients = await this.resolveReportRecipients(req, schema.report || {});
-        const withEmail = recipients.filter((r) => !!r.email);
-
-        if (!withEmail.length) {
-          results.push({
-            type: 'notify',
-            status: 'skipped',
-            detail: 'No report recipients with email',
-          });
-          continue;
-        }
-
-        let sent = 0;
-        let failed = 0;
-        for (const recipient of withEmail) {
-          const result = await this.sendDirectSmtpMail({
-            to: recipient.email!,
-            subject: `New submission: ${templateName}`,
-            html: this.wrapHtml(
-              'New Data Collection Submission',
-              `Hi ${recipient.name || recipient.email}, a form was submitted and you were listed as a report recipient.`,
-              `
-                <tr><td style="padding:14px 16px;font-size:14px;color:#1f2d3d;"><strong>Form:</strong> ${templateName}</td></tr>
-                <tr><td style="padding:0 16px 14px;font-size:14px;color:#1f2d3d;"><strong>Submitted by:</strong> ${submitter?.name || submitter?.email || 'Unknown'}</td></tr>
-                <tr><td style="padding:0 16px 14px;font-size:14px;color:#1f2d3d;"><strong>Submitted at:</strong> ${submittedAt}</td></tr>
-                <tr><td style="padding:0 16px 14px;font-size:14px;color:#1f2d3d;"><strong>Assignment ID:</strong> ${context.assignmentId}</td></tr>
-                <tr><td style="padding:0 16px 14px;font-size:14px;color:#1f2d3d;"><strong>Submission ID:</strong> ${context.submissionId}</td></tr>
-              `,
-              'Open Workspace',
-            ),
-          });
-          if (result.status === 'failed') failed += 1;
-          else sent += 1;
-        }
-
-        results.push({
-          type: 'notify',
-          status: failed && !sent ? 'failed' : failed ? 'partial' : 'sent',
-          detail: `Recipients emailed: ${sent}, failed: ${failed}`,
-        });
+        results.push(await this.notifyReportRecipients(req, context, schema, submitter));
         continue;
       }
 
@@ -259,6 +368,244 @@ export class WorkflowActionsService {
     return { actions: results };
   }
 
+  async notifyReportRecipients(
+    req: any,
+    context: {
+      templateId: number;
+      templateName: string;
+      assignmentId: number;
+      submissionId: number;
+    },
+    schema: Record<string, any>,
+    submitter: DcMailRecipient | null,
+  ): Promise<{ type: string; status: string; detail?: string; mode?: string }> {
+    const report = schema.report || {};
+    const reportMode = resolveAssignReportMode(report);
+    const recipients = await this.resolveReportRecipients(req, report);
+    const withEmail = recipients.filter((r) => !!r.email);
+    const templateName = context.templateName || `Template #${context.templateId}`;
+    const submittedAt = new Date().toISOString();
+
+    if (!withEmail.length) {
+      return {
+        type: 'notify',
+        status: 'skipped',
+        detail: 'No report recipients with email',
+        mode: reportMode,
+      };
+    }
+
+    let sent = 0;
+    let failed = 0;
+    const preparedLogo = await prepareEmailLogo();
+    const workspaceUrl = this.getTenantLoginUrl(req);
+    const fields = [
+      { label: 'Form', value: templateName },
+      {
+        label: 'Submitted by',
+        value: submitter?.name || submitter?.email || 'Unknown',
+      },
+      { label: 'Submitted at', value: submittedAt },
+      { label: 'Assignment ID', value: String(context.assignmentId) },
+      { label: 'Submission ID', value: String(context.submissionId) },
+    ];
+
+    if (reportMode === AssignmentType.SHARED) {
+      const result = await this.sendDirectSmtpMail({
+        to: withEmail.map((r) => r.email!).join(', '),
+        subject: `New submission: ${templateName}`,
+        logo: preparedLogo,
+        html: this.wrapHtml(
+          'New Data Collection Submission',
+          `A form was submitted and your group was listed as shared report recipients.`,
+          fields,
+          'Open Workspace',
+          preparedLogo.logoSrc,
+          workspaceUrl,
+        ),
+      });
+      if (result.status === 'failed') failed = withEmail.length;
+      else sent = withEmail.length;
+    } else {
+      for (const recipient of withEmail) {
+        const result = await this.sendDirectSmtpMail({
+          to: recipient.email!,
+          subject: `New submission: ${templateName}`,
+          logo: preparedLogo,
+          html: this.wrapHtml(
+            'New Data Collection Submission',
+            `Hi ${emailEscape(recipient.name || recipient.email || '')}, a form was submitted and you were listed as a report recipient.`,
+            fields,
+            'Open Workspace',
+            preparedLogo.logoSrc,
+            workspaceUrl,
+          ),
+        });
+        if (result.status === 'failed') failed += 1;
+        else sent += 1;
+      }
+    }
+
+    return {
+      type: 'notify',
+      status: failed && !sent ? 'failed' : failed ? 'partial' : 'sent',
+      detail: `mode=${reportMode}; recipients emailed: ${sent}, failed: ${failed}`,
+      mode: reportMode,
+    };
+  }
+
+  async sendLayoutMail(options: {
+    req?: any;
+    to: string;
+    subject: string;
+    title: string;
+    intro: string;
+    rows: Array<{ label: string; value: string }>;
+    ctaLabel?: string;
+  }): Promise<{ status: string; detail?: string }> {
+    const preparedLogo = await prepareEmailLogo();
+    const workspaceUrl = this.getTenantLoginUrl(options.req);
+    return this.sendDirectSmtpMail({
+      to: options.to,
+      subject: options.subject,
+      logo: preparedLogo,
+      html: this.wrapHtml(
+        options.title,
+        options.intro,
+        options.rows,
+        options.ctaLabel || 'Open Workspace',
+        preparedLogo.logoSrc,
+        workspaceUrl,
+      ),
+    });
+  }
+
+  private async recordExecution(
+    req: any,
+    context: {
+      templateId: number;
+      assignmentId: number;
+      submissionId: number;
+      templateVersionId?: number;
+    },
+    evaluation: {
+      ruleId: string;
+      ruleName: string;
+      matched: boolean;
+      skipReason: string | null;
+      conditionResults: unknown[];
+    },
+    actionsFired: unknown[],
+  ): Promise<void> {
+    if (!req?.tenantConnection || !context.templateVersionId) return;
+    try {
+      const repo = req.tenantConnection.getRepository(DcWorkflowExecution);
+      await repo.save(
+        repo.create({
+          submissionId: context.submissionId,
+          assignmentId: context.assignmentId,
+          templateId: context.templateId,
+          templateVersionId: context.templateVersionId,
+          ruleClientId: evaluation.ruleId || 'unknown',
+          ruleName: evaluation.ruleName || null,
+          matched: evaluation.matched,
+          skipReason: evaluation.skipReason,
+          conditionResults: evaluation.conditionResults,
+          actionsFired,
+        }),
+      );
+    } catch (error) {
+      this.logger.error(`Failed to record workflow execution: ${(error as Error).message}`);
+    }
+  }
+
+  private async createManagerRequest(
+    req: any,
+    context: {
+      templateId: number;
+      assignmentId: number;
+      submissionId: number;
+      templateVersionId?: number;
+      answers?: Record<string, any>;
+    },
+    schema: Record<string, any>,
+    action: { id?: string; type?: string },
+    rule: { id?: string; name?: string },
+    submitter: DcMailRecipient | null,
+  ): Promise<{ status: string; detail?: string }> {
+    if (!req?.tenantConnection || !context.templateVersionId) {
+      return { status: 'skipped', detail: 'Missing tenant connection or template version' };
+    }
+
+    const kind = this.resolveManagerRequestKind(action.type);
+    const repo = req.tenantConnection.getRepository(DcManagerRequest);
+    const actionClientId = String(action.id || action.type || 'action');
+    const ruleClientId = String(rule.id || 'rule');
+
+    const existing = await repo.findOne({
+      where: {
+        submissionId: context.submissionId,
+        ruleClientId,
+        actionClientId,
+      },
+    });
+    if (existing) {
+      return { status: 'exists', detail: `requestId=${existing.id}` };
+    }
+
+    const display = extractRequestDisplay(schema, context.answers || {});
+    let itemLabel = display.itemLabel;
+    if (!itemLabel && display.itemId) {
+      const item = await req.tenantConnection.getRepository(Item).findOne({
+        where: { id: display.itemId },
+      });
+      itemLabel = item?.itemName || null;
+    }
+
+    const ruleName = String(rule.name || '').trim();
+    const note =
+      kind === ManagerRequestKind.NOTIFICATION
+        ? ruleName || display.note || 'Workflow notification'
+        : display.note;
+
+    const saved = await repo.save(
+      repo.create({
+        kind,
+        status: ManagerRequestStatus.OPEN,
+        submissionId: context.submissionId,
+        assignmentId: context.assignmentId,
+        templateId: context.templateId,
+        templateVersionId: context.templateVersionId,
+        ruleClientId,
+        actionClientId,
+        requestedByUserId: submitter?.id ?? null,
+        requesterName: submitter?.name || submitter?.email || null,
+        itemId: display.itemId,
+        vendorId: display.vendorId,
+        itemLabel,
+        note,
+        quantity: display.quantity,
+        quotedPrice: display.quotedPrice,
+        answersSnapshot: context.answers || {},
+      }),
+    );
+
+    return { status: 'created', detail: `requestId=${saved.id}` };
+  }
+
+  private resolveManagerRequestKind(actionType?: string): ManagerRequestKind {
+    if (
+      actionType === WorkflowActionType.SEND_NOTIFICATION ||
+      actionType === WorkflowActionType.NOTIFY
+    ) {
+      return ManagerRequestKind.NOTIFICATION;
+    }
+    if (actionType === WorkflowActionType.MAINTENANCE_REQUEST) {
+      return ManagerRequestKind.MAINTENANCE;
+    }
+    return ManagerRequestKind.PURCHASE;
+  }
+
   async sendAssignmentDueReminder(
     req: any,
     context: {
@@ -273,19 +620,23 @@ export class WorkflowActionsService {
       return { status: 'skipped', detail: 'Assignee has no email' };
     }
 
+    const preparedLogo = await prepareEmailLogo();
     return this.sendDirectSmtpMail({
       to: context.recipient.email,
       subject: `Reminder: ${context.templateName} is due ${this.formatDateTime(context.dueAt)}`,
+      logo: preparedLogo,
       html: this.wrapHtml(
         'Assignment Due Reminder',
-        `Hi ${context.recipient.name || context.recipient.email}, you have a data collection assignment that is due.`,
-        `
-          <tr><td style="padding:14px 16px;font-size:14px;color:#1f2d3d;"><strong>Form:</strong> ${context.templateName}</td></tr>
-          <tr><td style="padding:0 16px 14px;font-size:14px;color:#1f2d3d;"><strong>Due:</strong> ${this.formatDateTime(context.dueAt)}</td></tr>
-          <tr><td style="padding:0 16px 14px;font-size:14px;color:#1f2d3d;"><strong>Status:</strong> ${context.status}</td></tr>
-          <tr><td style="padding:0 16px 14px;font-size:14px;color:#1f2d3d;"><strong>Assignment ID:</strong> ${context.assignmentId}</td></tr>
-        `,
+        `Hi ${emailEscape(context.recipient.name || context.recipient.email || '')}, you have a data collection assignment that is due.`,
+        [
+          { label: 'Form', value: context.templateName },
+          { label: 'Due', value: this.formatDateTime(context.dueAt) },
+          { label: 'Status', value: context.status },
+          { label: 'Assignment ID', value: String(context.assignmentId) },
+        ],
         'Complete Assignment',
+        preparedLogo.logoSrc,
+        this.getTenantLoginUrl(req),
       ),
     });
   }
@@ -322,6 +673,8 @@ export class WorkflowActionsService {
     let sent = 0;
     let failed = 0;
     let skipped = 0;
+    const preparedLogo = await prepareEmailLogo();
+    const workspaceUrl = this.getTenantLoginUrl(req);
 
     for (const [userId, assignment] of byUser.entries()) {
       const recipient = recipientById.get(userId);
@@ -335,16 +688,19 @@ export class WorkflowActionsService {
       const result = await this.sendDirectSmtpMail({
         to: recipient.email,
         subject: `New assignment: ${templateName}`,
+        logo: preparedLogo,
         html: this.wrapHtml(
           'You Have a New Assignment',
-          `Hi ${recipient.name || recipient.email}, a data collection form was published and assigned to you.`,
-          `
-            <tr><td style="padding:14px 16px;font-size:14px;color:#1f2d3d;"><strong>Form:</strong> ${templateName}</td></tr>
-            <tr><td style="padding:0 16px 14px;font-size:14px;color:#1f2d3d;"><strong>First due:</strong> ${this.formatDateTime(assignment.dueAt)}</td></tr>
-            <tr><td style="padding:0 16px 14px;font-size:14px;color:#1f2d3d;"><strong>Occurrences:</strong> ${assignmentCount}</td></tr>
-            <tr><td style="padding:0 16px 14px;font-size:14px;color:#1f2d3d;"><strong>Assignment ID:</strong> ${assignment.id}</td></tr>
-          `,
+          `Hi ${emailEscape(recipient.name || recipient.email || '')}, a data collection form was published and assigned to you.`,
+          [
+            { label: 'Form', value: templateName },
+            { label: 'First due', value: this.formatDateTime(assignment.dueAt) },
+            { label: 'Occurrences', value: String(assignmentCount) },
+            { label: 'Assignment ID', value: String(assignment.id) },
+          ],
           "Open Today's Work",
+          preparedLogo.logoSrc,
+          workspaceUrl,
         ),
       });
 
@@ -357,16 +713,25 @@ export class WorkflowActionsService {
 
   async resolveReportRecipients(
     req: any,
-    report: { users?: number[]; jobPosition?: number[] },
+    report: { users?: number[] | null; jobPosition?: number[] | null },
   ): Promise<DcMailRecipient[]> {
-    const userIds = new Set<number>((report.users || []).map(Number).filter(Number.isFinite));
-
-    for (const jpId of report.jobPosition || []) {
-      const resolved = await this.resolveUsersByJobPosition(req, Number(jpId));
-      resolved.forEach((id) => userIds.add(id));
+    const selection = parseExclusiveAssignReportTargets(report);
+    if (selection.hasUsers && selection.hasJobPositions) {
+      throw new BadRequestException(
+        'Choose either Users or Job Positions for Report To — not both.',
+      );
     }
 
-    return this.resolveUsersByIds(req, [...userIds]);
+    if (selection.hasUsers) {
+      return this.resolveUsersByIds(req, selection.users);
+    }
+
+    if (selection.hasJobPositions) {
+      const userIds = await this.resolveUserIdsByJobPositions(req, selection.jobPosition);
+      return this.resolveUsersByIds(req, userIds);
+    }
+
+    return [];
   }
 
   async resolveUsersByIds(req: any, userIds: number[]): Promise<DcMailRecipient[]> {
@@ -384,27 +749,16 @@ export class WorkflowActionsService {
     return users[0] || null;
   }
 
-  private async resolveUsersByJobPosition(req: any, jobPositionId: number): Promise<number[]> {
+  private async resolveUserIdsByJobPositions(req: any, jobPositionIds: number[]): Promise<number[]> {
+    if (!jobPositionIds.length) return [];
     try {
-      const moduleRepo = req.tenantConnection.getRepository(DynamicModule);
-      const dynamicRepo = req.tenantConnection.getRepository(EntityDynamicData);
-      const usersModule = await moduleRepo.findOne({ where: { slug: 'users' } });
-      if (!usersModule) return [];
-
-      const rows: EntityDynamicData[] = await dynamicRepo.find({
-        where: { moduleId: usersModule.id },
-      });
-
-      return rows
-        .filter((row) => {
-          const values = Object.values(row.data || {});
-          return values.some(
-            (v) =>
-              v == jobPositionId ||
-              (v && typeof v === 'object' && (v as any).id == jobPositionId),
-          );
-        })
-        .map((row) => row.entityId);
+      const userRepo = req.tenantConnection.getRepository(User);
+      const rows: Array<{ id: number }> = await userRepo
+        .createQueryBuilder('u')
+        .select('u.id', 'id')
+        .where('u.job_position_id IN (:...jobPositionIds)', { jobPositionIds })
+        .getRawMany();
+      return rows.map((row) => Number(row.id)).filter(Number.isFinite);
     } catch {
       return [];
     }

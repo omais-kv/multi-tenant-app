@@ -12,12 +12,14 @@ import {JwtService} from "@nestjs/jwt";
 import {CountriesModule} from './countries/countries.module';
 import {CitiesModule} from './cities/cities.module';
 import {StatesModule} from './states/states.module';
+import {TimezonesModule} from './timezones/timezones.module';
 import {MailAdminModule} from './mail/mail-admin.module';
 import { ActivityLogsModule } from './activity-logs';
 import { ActivityLogInterceptor } from '../common/interceptors/activity-log.interceptor';
 import { SystemModule } from './system/system.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { BillingModule } from './billing/billing.module';
+import { PublicSignupModule } from './billing/public-signup/public-signup.module';
 
 @Module({
   imports: [
@@ -31,11 +33,13 @@ import { BillingModule } from './billing/billing.module';
     CountriesModule,
     CitiesModule,
     StatesModule,
+    TimezonesModule,
     MailAdminModule,
     ActivityLogsModule,
     SystemModule,
     DashboardModule,
     BillingModule,
+    PublicSignupModule,
   ],
   providers: [
     TenantsService,

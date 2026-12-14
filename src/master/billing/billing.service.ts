@@ -1,12 +1,15 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  Optional,
+  forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import Stripe from 'stripe';
 import { Tenant } from '../tenants/entities';
 import {
@@ -17,6 +20,7 @@ import {
   PlanStatus,
   Subscription,
   SubscriptionStatus,
+  WebsiteSignup,
 } from './entities';
 import {
   CancelSubscriptionDto,
@@ -28,12 +32,19 @@ import {
   UpdatePlanDto,
 } from './dto';
 import { StripeService } from './stripe.service';
+import { PublicSignupService } from './public-signup/public-signup.service';
+import { StripeBillingMailService } from './stripe-billing-mail.service';
 import {
   ALL_PLAN_MODULE_KEYS,
   normalizePlanModules,
   PLAN_MODULES,
   serializePlanModules,
 } from './plan-modules';
+import {
+  amountCentsForBillingCycle,
+  resolveYearlyPriceCents,
+  stripePriceIdForBillingCycle,
+} from './plan-pricing';
 
 @Injectable()
 export class BillingService {
@@ -49,6 +60,11 @@ export class BillingService {
     @InjectRepository(Tenant)
     private readonly tenantRepo: Repository<Tenant>,
     private readonly stripeService: StripeService,
+    @Optional()
+    @Inject(forwardRef(() => PublicSignupService))
+    private readonly publicSignupService?: PublicSignupService,
+    @Optional()
+    private readonly stripeBillingMail?: StripeBillingMailService,
   ) {}
 
   private money(cents: number, currency = 'EUR') {
@@ -69,17 +85,36 @@ export class BillingService {
   }
 
   private serializePlan(plan: Plan) {
-    const money = this.money(plan.priceCents, plan.currency);
+    const monthly = this.money(plan.priceCents, plan.currency);
+    const yearlyCents = resolveYearlyPriceCents(plan.priceCents, plan.yearlyPriceCents);
+    const yearly = this.money(yearlyCents, plan.currency);
     return {
       id: plan.id,
       name: plan.name,
       slug: plan.slug,
       description: plan.description,
-      price: money.amount,
+      price: monthly.amount,
       priceCents: plan.priceCents,
-      formattedPrice: money.formatted,
+      formattedPrice: monthly.formatted,
+      yearlyPrice: yearly.amount,
+      yearlyPriceCents: yearlyCents,
+      formattedYearlyPrice: yearly.formatted,
       currency: plan.currency,
       billingCycle: plan.billingCycle,
+      prices: {
+        monthly: {
+          amount: monthly.amount,
+          amountCents: monthly.amountCents,
+          formatted: monthly.formatted,
+          interval: 'month' as const,
+        },
+        yearly: {
+          amount: yearly.amount,
+          amountCents: yearly.amountCents,
+          formatted: yearly.formatted,
+          interval: 'year' as const,
+        },
+      },
       usersLimit: plan.usersLimit,
       storageGb: plan.storageGb,
       storage: plan.storageGb != null ? `${plan.storageGb} GB` : null,
@@ -92,6 +127,7 @@ export class BillingService {
       status: plan.status,
       stripeProductId: plan.stripeProductId,
       stripePriceId: plan.stripePriceId,
+      stripeYearlyPriceId: plan.stripeYearlyPriceId,
       createdAt: plan.createdAt,
       updatedAt: plan.updatedAt,
     };
@@ -218,7 +254,25 @@ export class BillingService {
     const ids = await this.stripeService.ensureProductAndPrice(plan);
     plan.stripeProductId = ids.productId;
     plan.stripePriceId = ids.priceId;
+    plan.stripeYearlyPriceId = ids.yearlyPriceId;
+    this.logger.log(`Plan ${plan.id} (${plan.slug}) synced to Stripe product ${ids.productId}`);
     return this.planRepo.save(plan);
+  }
+
+  async listPublicPlans() {
+    const plans = await this.planRepo.find({
+      where: { status: PlanStatus.ACTIVE },
+      order: { sortOrder: 'ASC', id: 'ASC' },
+    });
+    return {
+      success: true,
+      data: plans.map((plan) => {
+        const serialized = this.serializePlan(plan);
+        const { stripeProductId, stripePriceId, stripeYearlyPriceId, ...publicPlan } = serialized;
+        return publicPlan;
+      }),
+      count: plans.length,
+    };
   }
 
   async listPlans() {
@@ -242,11 +296,16 @@ export class BillingService {
     if (existing) throw new BadRequestException('A plan with this name or slug already exists');
 
     const currency = (dto.currency || this.stripeService.getCurrency()).toUpperCase();
+    const priceCents = this.stripeService.toCents(dto.price);
     let plan = this.planRepo.create({
       name: dto.name.trim(),
       slug,
       description: dto.description?.trim() || null,
-      priceCents: this.stripeService.toCents(dto.price),
+      priceCents,
+      yearlyPriceCents:
+        dto.yearlyPrice != null
+          ? this.stripeService.toCents(dto.yearlyPrice)
+          : resolveYearlyPriceCents(priceCents),
       currency,
       billingCycle: dto.billingCycle || BillingCycle.MONTHLY,
       usersLimit: dto.usersLimit ?? null,
@@ -271,6 +330,11 @@ export class BillingService {
     if (dto.slug !== undefined) plan.slug = this.stripeService.slugify(dto.slug);
     if (dto.description !== undefined) plan.description = dto.description?.trim() || null;
     if (dto.price !== undefined) plan.priceCents = this.stripeService.toCents(dto.price);
+    if (dto.yearlyPrice !== undefined) {
+      plan.yearlyPriceCents = this.stripeService.toCents(dto.yearlyPrice);
+    } else if (dto.price !== undefined) {
+      plan.yearlyPriceCents = resolveYearlyPriceCents(plan.priceCents);
+    }
     if (dto.currency !== undefined) plan.currency = dto.currency.toUpperCase();
     if (dto.billingCycle !== undefined) plan.billingCycle = dto.billingCycle;
     if (dto.usersLimit !== undefined) plan.usersLimit = dto.usersLimit;
@@ -290,18 +354,61 @@ export class BillingService {
   async deletePlan(id: number) {
     const plan = await this.planRepo.findOne({ where: { id } });
     if (!plan) throw new NotFoundException('Plan not found');
-    const activeSubs = await this.subscriptionRepo.count({
-      where: {
-        planId: id,
-        status: In([SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIAL, SubscriptionStatus.PAST_DUE]),
-      },
-    });
-    if (activeSubs > 0) {
-      throw new BadRequestException('Cannot delete a plan with active subscriptions. Deactivate it instead.');
-    }
+    await this.ensurePlansCanBeDeleted([plan]);
     await this.stripeService.archiveProduct(plan);
     await this.planRepo.remove(plan);
     return { success: true, message: 'Plan deleted' };
+  }
+
+  async bulkDeletePlans(ids: number[]) {
+    const uniqueIds = [...new Set(ids.map((id) => Number(id)).filter((id) => Number.isFinite(id)))];
+    if (!uniqueIds.length) {
+      throw new BadRequestException('At least one valid ID is required');
+    }
+
+    const plans = await this.planRepo.find({ where: { id: In(uniqueIds) } });
+    const foundIds = plans.map((plan) => plan.id);
+    const missingIds = uniqueIds.filter((id) => !foundIds.includes(id));
+
+    if (missingIds.length) {
+      throw new NotFoundException(`Plans not found for IDs: ${missingIds.join(', ')}`);
+    }
+
+    await this.ensurePlansCanBeDeleted(plans);
+
+    for (const plan of plans) {
+      await this.stripeService.archiveProduct(plan);
+      await this.planRepo.remove(plan);
+    }
+
+    return {
+      success: true,
+      message: `${foundIds.length} plan(s) deleted successfully`,
+      data: { deletedIds: foundIds, count: foundIds.length },
+    };
+  }
+
+  private async ensurePlansCanBeDeleted(plans: Plan[]) {
+    if (!plans.length) return;
+
+    const planIds = plans.map((plan) => plan.id);
+    const blockedPlans = await this.subscriptionRepo
+      .createQueryBuilder('subscription')
+      .select('subscription.planId', 'planId')
+      .addSelect('COUNT(*)', 'count')
+      .where('subscription.planId IN (:...planIds)', { planIds })
+      .andWhere('subscription.status IN (:...statuses)', {
+        statuses: [SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIAL, SubscriptionStatus.PAST_DUE],
+      })
+      .groupBy('subscription.planId')
+      .getRawMany<{ planId: number; count: string }>();
+
+    if (!blockedPlans.length) return;
+
+    const blockedIds = blockedPlans.map((row) => row.planId).join(', ');
+    throw new BadRequestException(
+      `Cannot delete plan(s) with active subscriptions (plan IDs: ${blockedIds}). Deactivate them instead.`,
+    );
   }
 
   async listSubscriptions(query: QuerySubscriptionDto) {
@@ -412,11 +519,15 @@ export class BillingService {
     }
 
     const billingCycle = dto.billingCycle || plan.billingCycle;
+    const amountCents = amountCentsForBillingCycle(plan, billingCycle);
     const trialDays = dto.trialDays ?? plan.trialDays;
     let stripeCustomerId = tenant.stripeCustomerId || null;
     let stripeSubscription: Stripe.Subscription | null = null;
 
-    if (dto.chargeNow !== false && this.stripeService.isConfigured()) {
+    if (this.stripeService.isConfigured()) {
+      this.logger.log(
+        `Syncing tenant ${tenant.id} (${tenant.subdomain}) subscription to Stripe for plan ${plan.id}`,
+      );
       const synced = await this.syncPlanToStripe(plan);
       stripeCustomerId = await this.stripeService.ensureCustomer({
         customerId: stripeCustomerId,
@@ -428,20 +539,29 @@ export class BillingService {
       tenant.stripeCustomerId = stripeCustomerId;
       await this.tenantRepo.save(tenant);
 
-      if (!synced.stripePriceId) {
+      const priceId = stripePriceIdForBillingCycle(synced, billingCycle);
+      if (!priceId) {
         throw new InternalServerErrorException('Stripe price is missing for this plan');
       }
 
       stripeSubscription = await this.stripeService.createSubscription({
         customerId: stripeCustomerId,
-        priceId: synced.stripePriceId,
+        priceId,
         trialDays,
-        paymentMethodId: dto.paymentMethodId,
+        paymentMethodId: dto.chargeNow === false ? undefined : dto.paymentMethodId,
         metadata: {
           tenantId: String(tenant.id),
           planId: String(plan.id),
+          billingCycle,
         },
       });
+      this.logger.log(
+        `Stripe subscription created: ${stripeSubscription.id} (customer ${stripeCustomerId})`,
+      );
+    } else {
+      this.logger.warn(
+        'STRIPE_SECRET_KEY is not set; subscription was saved locally and was not sent to Stripe',
+      );
     }
 
     const period = stripeSubscription ? this.periodFromStripe(stripeSubscription) : { start: new Date(), end: null };
@@ -464,7 +584,7 @@ export class BillingService {
         planId: plan.id,
         status,
         billingCycle,
-        amountCents: plan.priceCents,
+        amountCents,
         currency: plan.currency,
         trialEndsAt,
         currentPeriodStart: period.start,
@@ -498,6 +618,89 @@ export class BillingService {
     };
   }
 
+  async attachCheckoutSubscription(params: {
+    tenantId: number;
+    planId: number;
+    billingCycle?: BillingCycle;
+    trialDays?: number;
+    stripeCustomerId: string;
+    stripeSubscriptionId: string;
+  }) {
+    const tenant = await this.tenantRepo.findOne({ where: { id: params.tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant not found');
+
+    const plan = await this.planRepo.findOne({ where: { id: params.planId } });
+    if (!plan) throw new NotFoundException('Plan not found');
+
+    const existingByStripe = await this.subscriptionRepo.findOne({
+      where: { stripeSubscriptionId: params.stripeSubscriptionId },
+      relations: ['tenant', 'plan'],
+    });
+    if (existingByStripe) {
+      return {
+        success: true,
+        message: 'Subscription already attached',
+        data: this.serializeSubscription(existingByStripe),
+        stripe: { clientSecret: null, subscriptionId: params.stripeSubscriptionId },
+      };
+    }
+
+    tenant.stripeCustomerId = params.stripeCustomerId;
+    await this.tenantRepo.save(tenant);
+
+    let stripeSubscription: Stripe.Subscription | null = null;
+    if (this.stripeService.isConfigured()) {
+      stripeSubscription = await this.stripeService.retrieveSubscription(params.stripeSubscriptionId);
+    }
+
+    const billingCycle = params.billingCycle || plan.billingCycle;
+    const amountCents = amountCentsForBillingCycle(plan, billingCycle);
+    const trialDays = params.trialDays ?? plan.trialDays;
+    const period = stripeSubscription ? this.periodFromStripe(stripeSubscription) : { start: new Date(), end: null };
+    const status = stripeSubscription
+      ? this.mapStripeSubscriptionStatus(stripeSubscription.status)
+      : trialDays > 0
+        ? SubscriptionStatus.TRIAL
+        : SubscriptionStatus.ACTIVE;
+    const trialEndsAt =
+      stripeSubscription?.trial_end
+        ? this.stripeService.unixToDate(stripeSubscription.trial_end)
+        : trialDays > 0
+          ? new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000)
+          : null;
+
+    const saved = await this.subscriptionRepo.save(
+      this.subscriptionRepo.create({
+        tenantId: tenant.id,
+        planId: plan.id,
+        status,
+        billingCycle,
+        amountCents,
+        currency: plan.currency,
+        trialEndsAt,
+        currentPeriodStart: period.start,
+        currentPeriodEnd: period.end,
+        stripeCustomerId: params.stripeCustomerId,
+        stripeSubscriptionId: params.stripeSubscriptionId,
+      }),
+    );
+
+    tenant.status = status === SubscriptionStatus.TRIAL ? 'trial' : 'active';
+    await this.tenantRepo.save(tenant);
+
+    const withRelations = await this.subscriptionRepo.findOne({
+      where: { id: saved.id },
+      relations: ['tenant', 'plan'],
+    });
+
+    return {
+      success: true,
+      message: 'Subscription created',
+      data: this.serializeSubscription(withRelations as Subscription),
+      stripe: { clientSecret: null, subscriptionId: params.stripeSubscriptionId },
+    };
+  }
+
   async changePlan(id: number, dto: ChangePlanDto) {
     const subscription = await this.subscriptionRepo.findOne({
       where: { id },
@@ -517,14 +720,18 @@ export class BillingService {
       throw new BadRequestException('Target plan is not available');
     }
 
+    const billingCycle = dto.billingCycle || subscription.billingCycle;
+    const amountCents = amountCentsForBillingCycle(plan, billingCycle);
+
     if (subscription.stripeSubscriptionId && this.stripeService.isConfigured()) {
       const synced = await this.syncPlanToStripe(plan);
-      if (!synced.stripePriceId) {
+      const priceId = stripePriceIdForBillingCycle(synced, billingCycle);
+      if (!priceId) {
         throw new InternalServerErrorException('Stripe price is missing for this plan');
       }
       const updated = await this.stripeService.changeSubscriptionPrice(
         subscription.stripeSubscriptionId,
-        synced.stripePriceId,
+        priceId,
         dto.prorate !== false,
       );
       const period = this.periodFromStripe(updated);
@@ -535,9 +742,9 @@ export class BillingService {
 
     subscription.planId = plan.id;
     subscription.plan = plan;
-    subscription.amountCents = plan.priceCents;
+    subscription.amountCents = amountCents;
     subscription.currency = plan.currency;
-    subscription.billingCycle = plan.billingCycle;
+    subscription.billingCycle = billingCycle;
     const saved = await this.subscriptionRepo.save(subscription);
 
     return {
@@ -722,59 +929,260 @@ export class BillingService {
     return this.invoiceRepo.save(invoice);
   }
 
-  async applyStripeSubscription(stripeSub: Stripe.Subscription) {
-    const local = await this.subscriptionRepo.findOne({
+  private tenantStatusFromSubscription(status: SubscriptionStatus) {
+    // incomplete = awaiting first payment (e.g. admin create with chargeNow:false).
+    // Keep workspace usable; suspend only when Stripe marks cancelled/unpaid
+    // (incomplete_expired is mapped to CANCELLED).
+    if (
+      status === SubscriptionStatus.CANCELLED ||
+      status === SubscriptionStatus.UNPAID
+    ) {
+      return 'suspended';
+    }
+    if (status === SubscriptionStatus.TRIAL) return 'trial';
+    return 'active';
+  }
+
+  private stripeCustomerId(value: Stripe.Subscription | { customer?: string | { id?: string } | null }) {
+    const customer = (value as Stripe.Subscription).customer;
+    if (!customer) return null;
+    return typeof customer === 'string' ? customer : customer.id || null;
+  }
+
+  private async findLocalSubscription(stripeSub: Stripe.Subscription) {
+    const byStripeId = await this.subscriptionRepo.findOne({
       where: { stripeSubscriptionId: stripeSub.id },
       relations: ['tenant', 'plan'],
     });
+    if (byStripeId) return byStripeId;
+
+    const customerId = this.stripeCustomerId(stripeSub);
+    if (!customerId) return null;
+
+    return this.subscriptionRepo.findOne({
+      where: { stripeCustomerId: customerId },
+      relations: ['tenant', 'plan'],
+      order: { id: 'DESC' },
+    });
+  }
+
+  private async suspendTenantForStripeCustomer(stripeSub: Pick<Stripe.Subscription, 'customer'> | Stripe.Subscription) {
+    const customerId = this.stripeCustomerId(stripeSub as Stripe.Subscription);
+    if (!customerId) return;
+    const tenant = await this.tenantRepo.findOne({ where: { stripeCustomerId: customerId } });
+    if (!tenant) return;
+    tenant.status = 'suspended';
+    await this.tenantRepo.save(tenant);
+    this.logger.log(`Tenant ${tenant.id} suspended after Stripe customer/subscription removal (${customerId})`);
+  }
+
+  async applyStripeSubscription(
+    stripeSub: Stripe.Subscription,
+    options?: { deleted?: boolean },
+  ) {
+    const local = await this.findLocalSubscription(stripeSub);
     if (!local) {
+      if (options?.deleted) {
+        await this.suspendTenantForStripeCustomer(stripeSub);
+      }
       this.logger.warn(`No local subscription for Stripe id ${stripeSub.id}`);
-      return;
+      return null;
     }
 
     const period = this.periodFromStripe(stripeSub);
-    local.status = this.mapStripeSubscriptionStatus(stripeSub.status);
+    const deleted = Boolean(options?.deleted) || stripeSub.status === 'canceled';
+    local.status = deleted
+      ? SubscriptionStatus.CANCELLED
+      : this.mapStripeSubscriptionStatus(stripeSub.status);
     local.currentPeriodStart = period.start;
     local.currentPeriodEnd = period.end;
-    local.cancelAtPeriodEnd = Boolean(stripeSub.cancel_at_period_end);
-    local.cancelAt = this.stripeService.unixToDate(stripeSub.cancel_at);
-    local.cancelledAt =
-      stripeSub.status === 'canceled' ? this.stripeService.unixToDate(stripeSub.canceled_at) : local.cancelledAt;
+    local.cancelAtPeriodEnd = deleted ? false : Boolean(stripeSub.cancel_at_period_end);
+    local.cancelAt = deleted ? null : this.stripeService.unixToDate(stripeSub.cancel_at);
+    local.cancelledAt = deleted
+      ? this.stripeService.unixToDate(stripeSub.canceled_at) || new Date()
+      : local.cancelledAt;
+    if (typeof stripeSub.customer === 'string') {
+      local.stripeCustomerId = stripeSub.customer;
+    } else if (stripeSub.customer?.id) {
+      local.stripeCustomerId = stripeSub.customer.id;
+    }
     await this.subscriptionRepo.save(local);
 
     if (local.tenant) {
-      if (local.status === SubscriptionStatus.CANCELLED || local.status === SubscriptionStatus.UNPAID) {
-        local.tenant.status = 'suspended';
-      } else if (local.status === SubscriptionStatus.TRIAL) {
-        local.tenant.status = 'trial';
-      } else {
-        local.tenant.status = 'active';
-      }
+      local.tenant.status = this.tenantStatusFromSubscription(local.status);
       await this.tenantRepo.save(local.tenant);
+      this.logger.log(
+        `Stripe subscription ${stripeSub.id} synced as ${local.status}; tenant ${local.tenant.id} is ${local.tenant.status}`,
+      );
     }
+    return local;
   }
 
   async handleWebhook(rawBody: Buffer | string, signature: string) {
     const event = this.stripeService.constructWebhookEvent(rawBody, signature);
+    return this.processStripeEvent(event);
+  }
 
+  async processStripeEvent(event: Stripe.Event) {
     switch (event.type) {
       case 'customer.subscription.created':
       case 'customer.subscription.updated':
-      case 'customer.subscription.deleted':
-        await this.applyStripeSubscription(event.data.object as Stripe.Subscription);
+      case 'customer.subscription.paused':
+      case 'customer.subscription.resumed':
+      case 'customer.subscription.deleted': {
+        const stripeSub = event.data.object as Stripe.Subscription;
+        const previous = await this.findLocalSubscription(stripeSub);
+        const previousSnapshot = previous
+          ? { status: previous.status, cancelAtPeriodEnd: previous.cancelAtPeriodEnd }
+          : null;
+        const local = await this.applyStripeSubscription(stripeSub, {
+          deleted: event.type === 'customer.subscription.deleted',
+        });
+        const meaningful =
+          event.type !== 'customer.subscription.updated' ||
+          !previousSnapshot ||
+          previousSnapshot.status !== local?.status ||
+          previousSnapshot.cancelAtPeriodEnd !== local?.cancelAtPeriodEnd;
+        if (meaningful) {
+          await this.notifyStripeMail(event.type, {
+            tenant: local?.tenant || (await this.tenantFromStripeCustomer(stripeSub)),
+            subscription: local,
+            internalDetails: {
+              'Stripe event': event.type,
+            },
+          });
+        }
         break;
-      case 'invoice.created':
+      }
       case 'invoice.finalized':
       case 'invoice.paid':
+      case 'invoice.payment_succeeded':
       case 'invoice.payment_failed':
+      case 'invoice.payment_action_required':
+      case 'invoice.voided':
+      case 'invoice.marked_uncollectible': {
+        const saved = await this.upsertInvoiceFromStripe(event.data.object as Stripe.Invoice);
+        if (saved) {
+          const invoice = await this.invoiceRepo.findOne({
+            where: { id: saved.id },
+            relations: ['tenant', 'subscription', 'subscription.plan'],
+          });
+          await this.notifyStripeMail(event.type, {
+            tenant: invoice?.tenant,
+            subscription: invoice?.subscription,
+            invoice,
+            internalDetails: { 'Stripe event': event.type },
+          });
+        }
+        break;
+      }
+      case 'invoice.created':
       case 'invoice.updated':
         await this.upsertInvoiceFromStripe(event.data.object as Stripe.Invoice);
         break;
+      case 'checkout.session.completed':
+      case 'checkout.session.async_payment_succeeded': {
+        const session = event.data.object as Stripe.Checkout.Session;
+        await this.publicSignupService?.completeFromCheckoutSession(session);
+        const signup = await this.stripeBillingMail?.findSignupByCheckout(session);
+        const tenant = signup?.tenantId
+          ? await this.tenantRepo.findOne({ where: { id: signup.tenantId } })
+          : null;
+        await this.notifyStripeMail(event.type, {
+          tenant,
+          signup,
+          details: this.checkoutCustomerDetails(session),
+          internalDetails: {
+            'Stripe event': event.type,
+            'Checkout session': session.id,
+            Signup: signup?.id || null,
+          },
+        });
+        break;
+      }
+      case 'checkout.session.expired': {
+        const session = event.data.object as Stripe.Checkout.Session;
+        await this.publicSignupService?.markCheckoutExpired(session);
+        const signup = await this.stripeBillingMail?.findSignupByCheckout(session);
+        await this.notifyStripeMail(event.type, {
+          signup,
+          details: this.checkoutCustomerDetails(session),
+          internalDetails: {
+            'Stripe event': event.type,
+            'Checkout session': session.id,
+            Signup: signup?.id || null,
+          },
+        });
+        break;
+      }
+      case 'checkout.session.async_payment_failed': {
+        const session = event.data.object as Stripe.Checkout.Session;
+        await this.publicSignupService?.markCheckoutFailed(session);
+        const signup = await this.stripeBillingMail?.findSignupByCheckout(session);
+        await this.notifyStripeMail(event.type, {
+          signup,
+          details: this.checkoutCustomerDetails(session),
+          internalDetails: {
+            'Stripe event': event.type,
+            'Checkout session': session.id,
+            Signup: signup?.id || null,
+          },
+        });
+        break;
+      }
+      case 'customer.deleted': {
+        const customer = event.data.object as Stripe.Customer | Stripe.DeletedCustomer;
+        await this.suspendTenantForStripeCustomer({ customer: customer.id } as Stripe.Subscription);
+        const tenant = await this.tenantRepo.findOne({ where: { stripeCustomerId: customer.id } });
+        await this.notifyStripeMail(event.type, {
+          tenant,
+          internalDetails: {
+            'Stripe event': event.type,
+            'Stripe customer': customer.id,
+          },
+        });
+        break;
+      }
       default:
         this.logger.debug(`Ignored Stripe event ${event.type}`);
     }
 
     return { received: true, type: event.type };
+  }
+
+  private async tenantFromStripeCustomer(stripeSub: Stripe.Subscription) {
+    const customerId = this.stripeCustomerId(stripeSub);
+    if (!customerId) return null;
+    return this.tenantRepo.findOne({ where: { stripeCustomerId: customerId } });
+  }
+
+  private async notifyStripeMail(eventType: string, context: {
+    tenant?: Tenant | null;
+    subscription?: Subscription | null;
+    invoice?: Invoice | null;
+    signup?: WebsiteSignup | null;
+    details?: Record<string, string | null | undefined>;
+    internalDetails?: Record<string, string | null | undefined>;
+  }) {
+    try {
+      await this.stripeBillingMail?.notify(eventType, context);
+    } catch (error) {
+      this.logger.warn(
+        `Stripe billing email failed for ${eventType}: ${error instanceof Error ? error.message : error}`,
+      );
+    }
+  }
+
+  private checkoutCustomerDetails(
+    session: Stripe.Checkout.Session,
+  ): Record<string, string | null | undefined> {
+    const amount =
+      session.amount_total != null
+        ? `${(Number(session.amount_total) / 100).toFixed(2)} ${(session.currency || '').toUpperCase()}`
+        : null;
+    return {
+      Amount: amount,
+    };
   }
 
   async getDashboardBilling() {
@@ -880,5 +1288,35 @@ export class BillingService {
       if (!map.has(row.tenantId)) map.set(row.tenantId, row);
     }
     return map;
+  }
+
+  async cancelSubscriptionsForTenantDeletion(tenantId: number): Promise<void> {
+    const subscriptions = await this.subscriptionRepo.find({
+      where: {
+        tenantId,
+        status: Not(SubscriptionStatus.CANCELLED),
+      },
+    });
+
+    if (!subscriptions.length) {
+      this.logger.debug(`No active subscriptions to cancel for tenant ${tenantId}`);
+      return;
+    }
+
+    for (const subscription of subscriptions) {
+      if (!subscription.stripeSubscriptionId) continue;
+
+      if (!this.stripeService.isConfigured()) {
+        this.logger.warn(
+          `Stripe is not configured; subscription ${subscription.id} for tenant ${tenantId} was not cancelled in Stripe`,
+        );
+        continue;
+      }
+
+      await this.stripeService.cancelSubscriptionImmediately(subscription.stripeSubscriptionId);
+      this.logger.log(
+        `Cancelled Stripe subscription ${subscription.stripeSubscriptionId} for tenant ${tenantId}`,
+      );
+    }
   }
 }

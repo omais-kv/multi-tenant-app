@@ -9,6 +9,9 @@ import { MailModule } from './mail/mail.module';
 import { TenantResetService } from './tenant-reset/tenant-reset.service';
 import { HealthController } from './health.controller';
 import { SystemModule } from './master/system/system.module';
+import { RealtimeModule } from './realtime';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { TenantAuditContextInterceptor } from './common/interceptors/tenant-audit-context.interceptor';
 
 
 @Module({
@@ -17,10 +20,17 @@ import { SystemModule } from './master/system/system.module';
       MasterModule,
       TenantsModule,
         MailModule,
-        SystemModule
+        SystemModule,
+        RealtimeModule,
   ],
   controllers: [AppController, HealthController],
-  providers: [TenantResetService],
+  providers: [
+    TenantResetService,
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: TenantAuditContextInterceptor,
+    },
+  ],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

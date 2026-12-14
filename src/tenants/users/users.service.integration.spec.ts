@@ -31,9 +31,28 @@ describeIntegration('UsersService integration (tenant_kingdomvision)', () => {
     sendTemplateMail: jest.fn().mockResolvedValue({ status: 'sent' }),
   } as unknown as MailService;
 
+  const permissionSessionSyncMock = {
+    syncUsers: jest.fn().mockResolvedValue(undefined),
+  };
+
+  const tenantsServiceMock = {
+    findOneFlexible: jest.fn().mockResolvedValue({ id: 1, timezone: null }),
+  };
+
+  const masterTenantRepoMock = {
+    update: jest.fn().mockResolvedValue({ affected: 1 }),
+  };
+
   beforeAll(async () => {
     dataSource = await getTenantDataSource('tenant_kingdomvision');
-    service = new UsersService(dataSource as any, mailServiceMock, new DynamicFieldsService());
+    service = new UsersService(
+      dataSource as any,
+      mailServiceMock,
+      new DynamicFieldsService(),
+      permissionSessionSyncMock as any,
+      tenantsServiceMock as any,
+      masterTenantRepoMock as any,
+    );
 
     userRepo = dataSource.getRepository(User);
     roleRepo = dataSource.getRepository(Role);

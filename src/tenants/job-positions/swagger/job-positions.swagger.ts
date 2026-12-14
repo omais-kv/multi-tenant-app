@@ -11,7 +11,8 @@ export const TenantJobPositionsSwagger = {
             ApiOperation({
                 summary: 'Create tenant job position',
                 description:
-                    'Creates a job position for the current tenant, including optional description and permission mapping.',
+                    'Creates a job position for the current tenant, including optional description, department and permission mapping. ' +
+                    'departmentId must be an existing, active department (see Department Management).',
             }),
             ApiBody({
                 type: CreateJobPositionDto,
@@ -21,6 +22,7 @@ export const TenantJobPositionsSwagger = {
                         value: {
                             name: 'Shift Manager',
                             description: 'Supervises day-to-day floor operations.',
+                            departmentId: 1,
                             permissionIds: [1, 2, 5],
                         },
                     },
@@ -32,7 +34,8 @@ export const TenantJobPositionsSwagger = {
             }),
             ApiResponse({
                 status: 400,
-                description: 'Validation failed or duplicate name / invalid permission IDs.',
+                description:
+                    'Validation failed, duplicate name, invalid permission IDs, or the selected department does not exist / is inactive.',
             }),
         ),
 
@@ -40,7 +43,10 @@ export const TenantJobPositionsSwagger = {
         applyDecorators(
             ApiOperation({
                 summary: 'List tenant job positions',
-                description: 'Returns tenant job positions with optional pagination and related permissions.',
+                description:
+                    'Returns tenant job positions with optional pagination. Each position includes its `department` ({ id, name, is_active } or null) and `departmentId`. ' +
+                    'Also includes `people_count` (users with this position) and `forms_assigned_count` (non-archived data-collection templates that assign to this position). ' +
+                    'Permissions are grouped by module (same shape as create/update responses and the permissions API).',
             }),
             ApiQuery({
                 name: 'page',
@@ -59,6 +65,38 @@ export const TenantJobPositionsSwagger = {
             ApiResponse({
                 status: 200,
                 description: 'Job positions fetched successfully.',
+                schema: {
+                    example: {
+                        success: true,
+                        data: [
+                            {
+                                id: 1,
+                                name: 'Shift Manager',
+                                description: 'Supervises day-to-day floor operations.',
+                                departmentId: 1,
+                                department: {id: 1, name: 'Kitchen', is_active: true},
+                                people_count: 3,
+                                forms_assigned_count: 2,
+                                permissions: [
+                                    {
+                                        module: { name: 'User' },
+                                        permissions: [
+                                            { id: 1, name: 'Create' },
+                                            { id: 32, name: 'View' },
+                                        ],
+                                    },
+                                    {
+                                        module: { name: 'Task' },
+                                        permissions: [
+                                            { id: 46, name: 'View' },
+                                            { id: 47, name: 'Submit' },
+                                        ],
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                },
             }),
         ),
 
@@ -90,6 +128,13 @@ export const TenantJobPositionsSwagger = {
                 description: 'Filter by permission ID.',
             }),
             ApiQuery({
+                name: 'department_id',
+                required: false,
+                type: Number,
+                example: 1,
+                description: 'Filter by department ID.',
+            }),
+            ApiQuery({
                 name: 'limit',
                 required: false,
                 type: Number,
@@ -106,7 +151,8 @@ export const TenantJobPositionsSwagger = {
         applyDecorators(
             ApiOperation({
                 summary: 'Get tenant job position by ID',
-                description: 'Fetches one tenant job position by numeric ID with related permissions.',
+                description:
+                    'Fetches one tenant job position by numeric ID with related permissions and its department ({ id, name, is_active } or null).',
             }),
             ApiParam({
                 name: 'id',
@@ -128,7 +174,9 @@ export const TenantJobPositionsSwagger = {
         applyDecorators(
             ApiOperation({
                 summary: 'Update tenant job position',
-                description: 'Updates tenant job position fields and permission assignments.',
+                description:
+                    'Updates tenant job position fields, department and permission assignments. Send departmentId: null to clear the department. ' +
+                    'A newly selected department must exist and be active; keeping the current department is always accepted.',
             }),
             ApiParam({
                 name: 'id',
@@ -144,6 +192,7 @@ export const TenantJobPositionsSwagger = {
                         value: {
                             name: 'Senior Shift Manager',
                             description: 'Leads shift operations and coaching.',
+                            departmentId: 2,
                             permissionIds: [1, 4, 6],
                         },
                     },
@@ -155,7 +204,8 @@ export const TenantJobPositionsSwagger = {
             }),
             ApiResponse({
                 status: 400,
-                description: 'Validation failed or invalid permission IDs.',
+                description:
+                    'Validation failed, invalid permission IDs, or the selected department does not exist / is inactive.',
             }),
             ApiResponse({
                 status: 404,

@@ -69,6 +69,14 @@ export class User {
   @Column({ name: 'is_system', type: 'boolean', default: false })
   isSystem: boolean;
 
+  /** Active toggle (form-builder default field `is_active`). Existing rows default to active. */
+  @Column({ name: 'is_active', type: 'boolean', default: true })
+  isActive: boolean;
+
+  /** Last successful auth activity (login / token refresh). Null until first login after this column existed. */
+  @Column({ name: 'last_active_at', type: 'timestamptz', nullable: true })
+  lastActiveAt: Date | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

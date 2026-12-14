@@ -31,7 +31,7 @@ export class JobPositionController {
         return this.jobPositionService.paginate(
             req,
             Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1,
-            ['permissions'],
+            ['permissions', 'department'],
             Number.isFinite(parsedLimit) ? parsedLimit : undefined,
         );
     }
@@ -44,12 +44,14 @@ export class JobPositionController {
         @Query('name') name?: string,
         @Query('description') description?: string,
         @Query('permission_id') permissionId?: string,
+        @Query('department_id') departmentId?: string,
         @Query('limit') limit?: string,
     ) {
         return this.jobPositionService.search(req, limit ? Number(limit) : undefined, {
             name,
             description,
             permissionId: permissionId ? Number(permissionId) : undefined,
+            departmentId: departmentId ? Number(departmentId) : undefined,
         });
     }
 

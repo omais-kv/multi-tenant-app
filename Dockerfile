@@ -35,6 +35,8 @@ RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/src/views ./dist/src/views
+COPY --from=builder /app/src/mail/assets ./dist/mail/assets
+COPY --from=builder /app/src/mail/assets ./dist/src/mail/assets
 
 EXPOSE 3333
 
@@ -49,4 +51,4 @@ FROM base AS maintenance
 
 ENV NODE_ENV=production
 
-CMD ["npm", "run", "migration:run"]
+CMD ["sh", "-c", "npm run migration:baseline && npm run migration:run && npm run seed:master"]

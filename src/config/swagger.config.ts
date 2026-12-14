@@ -9,6 +9,7 @@ import {JobPositionModule as MasterJobPositionModule} from '../master/job-positi
 import {CountriesModule as MasterCountriesModule} from '../master/countries/countries.module';
 import {CitiesModule as MasterCitiesModule} from '../master/cities/cities.module';
 import {StatesModule as MasterStatesModule} from '../master/states/states.module';
+import {TimezonesModule as MasterTimezonesModule} from '../master/timezones/timezones.module';
 import {MailAdminModule as MasterMailAdminModule} from '../master/mail/mail-admin.module';
 import {ActivityLogsModule as MasterActivityLogsModule} from '../master/activity-logs/activity-logs.module';
 import {TenantAuthModule} from '../tenants/auth/auth.module';
@@ -18,6 +19,7 @@ import {PermissionModule as TenantPermissionModule} from '../tenants/permission/
 import {JobPositionsModule as TenantJobPositionModule} from '../tenants/job-positions/job-positions.module';
 import {LocationsModule as TenantLocationsModule} from '../tenants/locations/locations.module';
 import {VendorsModule as TenantVendorsModule} from '../tenants/vendors/vendors.module';
+import {DepartmentsModule as TenantDepartmentsModule} from '../tenants/departments/departments.module';
 import {MailModule} from '../mail/mail.module';
 import { TenantMailAdminModule } from '../tenants/mail/tenant-mail-admin.module';
 import { ReportingGroupsModule as TenantReportingGroupsModule } from '../tenants/reporting-groups/reporting-groups.module';
@@ -26,7 +28,9 @@ import { ItemsModule as TenantItemsModule } from '../tenants/items/items.module'
 import { FormBuilderModule as TenantFormBuilderModule } from '../tenants/form-builder/form-builder.module';
 import { DataCollectionModule as TenantDataCollectionModule } from '../tenants/data-collection/data-collection.module';
 import { BillingModule as MasterBillingModule } from '../master/billing/billing.module';
+import { PublicSignupModule as MasterPublicSignupModule } from '../master/billing/public-signup/public-signup.module';
 import { DashboardModule as MasterDashboardModule } from '../master/dashboard/dashboard.module';
+import { UploadsModule as TenantUploadsModule } from '../tenants/uploads/uploads.module';
 
 export function setupSwagger(app: INestApplication) {
 
@@ -69,10 +73,12 @@ export function setupSwagger(app: INestApplication) {
             MasterCountriesModule,
             MasterCitiesModule,
             MasterStatesModule,
+            MasterTimezonesModule,
             MasterMailAdminModule,
             MasterActivityLogsModule,
             MasterDashboardModule,
             MasterBillingModule,
+            MasterPublicSignupModule,
         ],
     });
 
@@ -83,6 +89,7 @@ export function setupSwagger(app: INestApplication) {
             TenantRoleModule,
             TenantPermissionModule,
             TenantJobPositionModule,
+            TenantDepartmentsModule,
             TenantLocationsModule,
             TenantVendorsModule,
             TenantReportingGroupsModule,
@@ -90,6 +97,7 @@ export function setupSwagger(app: INestApplication) {
             TenantItemsModule,
             TenantFormBuilderModule,
             TenantDataCollectionModule,
+            TenantUploadsModule,
             MailModule,
             TenantMailAdminModule,
         ],
@@ -122,11 +130,13 @@ export function setupSwagger(app: INestApplication) {
                     'Country Management',
                     'State Management',
                     'City Management',
+                    'Timezone Management',
                     'Email Management',
                     'Activity Logs',
                     'Plan Management',
                     'Subscriptions',
                     'Billing & Invoices',
+                    'Website Signup',
                     'Tenant Locations',
                 ];
                 const idxA = order.indexOf(a);
@@ -157,6 +167,7 @@ export function setupSwagger(app: INestApplication) {
                     'Permission Management',
                     'User Management',
                     'Job Position Management',
+                    'Department Management',
                     'Location Management',
                     'Vendor Management',
                     'Reporting Group Management',
@@ -164,6 +175,7 @@ export function setupSwagger(app: INestApplication) {
                     'Item Management',
                     'Form Builder Management - Forms',
                     'Form Builder Management - Versions',
+                    'Uploads',
                     'Email Management',
                     'Email Testing',
                     'Data Collection - Templates',

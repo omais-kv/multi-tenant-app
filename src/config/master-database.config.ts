@@ -7,6 +7,7 @@ import {JobPosition} from '../master/job-position/entities';
 import {City} from '../master/cities/entities';
 import {Country} from '../master/countries/entities';
 import {State} from '../master/states/entities';
+import {Timezone} from '../master/timezones/entities';
 import {
     EmailLog,
     EmailTemplate,
@@ -19,7 +20,7 @@ import {
   PasswordResetToken,
   RefreshToken,
 } from '../master/auth/entities';
-import { Invoice, Plan, Subscription } from '../master/billing/entities';
+import { Invoice, Plan, Subscription, WebsiteSignup } from '../master/billing/entities';
 import {
     CreatePermissionsTable1701010001000,
     CreateRolesTable1701010000000,
@@ -41,6 +42,12 @@ import {
     CreateBillingTables1701010020000,
     AddModulesToPlansTable1701010021000,
     AddTenantProfileFields1701010022000,
+    CreateWebsiteSignupsTable1701010023000,
+    AddOneTimeLoginTokenToWebsiteSignups1701010024000,
+    AddYearlyPricingToPlansTable1701010025000,
+    AddModuleToPermissionsTable1701010026000,
+    AddTenantTimezone1701010027000,
+    CreateTimezonesTable1701010028000,
 } from '../database/migrations';
 
 const env = process.env.NODE_ENV?.toLowerCase() || 'development';
@@ -72,6 +79,7 @@ export const masterDatabaseConfig: DataSourceOptions = {
             City,
             Country,
             State,
+            Timezone,
             EmailTemplate,
             EmailTemplateRecipient,
             GlobalMailSetting,
@@ -83,6 +91,7 @@ export const masterDatabaseConfig: DataSourceOptions = {
             Plan,
             Subscription,
             Invoice,
+            WebsiteSignup,
         ],
         migrations: [
                 CreatePermissionsTable1701010001000,
@@ -105,6 +114,12 @@ export const masterDatabaseConfig: DataSourceOptions = {
                 CreateBillingTables1701010020000,
                 AddModulesToPlansTable1701010021000,
                 AddTenantProfileFields1701010022000,
+                CreateWebsiteSignupsTable1701010023000,
+                AddOneTimeLoginTokenToWebsiteSignups1701010024000,
+                AddYearlyPricingToPlansTable1701010025000,
+                AddModuleToPermissionsTable1701010026000,
+                AddTenantTimezone1701010027000,
+                CreateTimezonesTable1701010028000,
         ],
     synchronize: false,
     // migrationsRun: true,

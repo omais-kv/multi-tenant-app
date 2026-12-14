@@ -17,7 +17,7 @@ export class UpdateTemplateDto {
   @ApiPropertyOptional({
     type: TemplateSchemaDto,
     description:
-      'Complete template schema (assign, report, frequency, sections). Stored as JSON — field props like `value` are preserved.',
+      'Complete template schema (assign, report, frequency, sections, optional conditionalRules). Stored as JSON — field props like `value` are preserved.',
   })
   @IsOptional()
   @IsObject()
@@ -25,7 +25,9 @@ export class UpdateTemplateDto {
 
   @ApiPropertyOptional({
     example: false,
-    description: 'When true, publish after update (new version + regenerate future assignments).',
+    description:
+      'When true, publish after update (new version). Assign/frequency changes cancel future open tasks and rematerialize; form/report-only publishes keep existing tasks. ' +
+      'Assign/frequency schema changes auto-publish unless this is explicitly false.',
   })
   @IsOptional()
   @IsBoolean()
