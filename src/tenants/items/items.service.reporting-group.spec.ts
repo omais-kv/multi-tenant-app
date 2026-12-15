@@ -64,13 +64,23 @@ describe('ItemsService Reporting Group default field', () => {
     } as any;
   }
 
-  const itemRepoMock = (existing?: any, list: any[] = []) => ({
-    create: jest.fn().mockImplementation((p) => ({ ...p })),
-    save: jest.fn().mockImplementation(async (p) => ({ id: 1, ...p })),
-    findOne: jest.fn().mockResolvedValue(existing ?? null),
-    findAndCount: jest.fn().mockResolvedValue([list, list.length]),
-    find: jest.fn().mockResolvedValue(list),
-  });
+  const itemRepoMock = (existing?: any, list: any[] = []) => {
+    const qb: any = {
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      getManyAndCount: jest.fn().mockResolvedValue([list, list.length]),
+    };
+    return {
+      create: jest.fn().mockImplementation((p) => ({ ...p })),
+      save: jest.fn().mockImplementation(async (p) => ({ id: 1, ...p })),
+      findOne: jest.fn().mockResolvedValue(existing ?? null),
+      findAndCount: jest.fn().mockResolvedValue([list, list.length]),
+      find: jest.fn().mockResolvedValue(list),
+      createQueryBuilder: jest.fn().mockReturnValue(qb),
+    };
+  };
 
   const categoryRepoMock = (ids: number[]) => ({
     findBy: jest.fn().mockResolvedValue(ids.map((id) => ({ id, name: `Cat ${id}` }))),
@@ -113,8 +123,9 @@ describe('ItemsService Reporting Group default field', () => {
     const list = [{ id: 1, itemName: 'Widget', reportingCategories: [{ id: 6 }] }];
     const itemRepo = itemRepoMock(undefined, list);
     const result = await service.paginate(buildReq(itemRepo, categoryRepoMock([])), 1);
+    expect(itemRepo.createQueryBuilder).toHaveBeenCalledWith('item');
     expect(itemRepo.find).toHaveBeenCalledWith(
-      expect.objectContaining({ relations: ['reportingCategories'] }),
+      expect.objectContaining({ relations: expect.arrayContaining(['reportingCategories', 'category']) }),
     );
     expect(result.data[0].fld_rg_seed).toBe(6);
   });
