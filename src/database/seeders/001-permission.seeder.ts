@@ -41,6 +41,11 @@ export class PermissionSeeder implements ISeeder {
         actions: ['create', 'view', 'edit', 'delete'],
       },
       {
+        module: 'categories',
+        permissionModule: 'category',
+        actions: ['create', 'view', 'edit', 'delete'],
+      },
+      {
         module: 'locations',
         permissionModule: 'location',
         actions: ['create', 'view', 'edit', 'delete'],

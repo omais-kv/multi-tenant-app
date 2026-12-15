@@ -14,6 +14,7 @@ const MODULE_DISPLAY_NAMES: Record<string, string> = {
   users: 'User',
   jobpositions: 'Job Position',
   departments: 'Department',
+  categories: 'Category',
   locations: 'Location',
   items: 'Item',
   vendors: 'Vendor',
@@ -35,6 +36,7 @@ const MODULE_ORDER: readonly string[] = [
   'users',
   'jobpositions',
   'departments',
+  'categories',
   'locations',
   'vendors',
   'items',
@@ -106,6 +108,7 @@ export function resolvePermissionModuleName(permissionName: string): string {
   }
   if (name.endsWith('-job-position')) return 'jobpositions';
   if (name.endsWith('-department')) return 'departments';
+  if (name.endsWith('-category') && !name.endsWith('-reporting-category')) return 'categories';
   if (name.endsWith('-permission')) return 'roles';
   if (name.endsWith('-role')) return 'roles';
   if (name.endsWith('-user')) return 'users';

@@ -31,16 +31,45 @@ export const TenantItemsSwagger = {
 
   FindAll: () =>
     applyDecorators(
-      ApiOperation({ summary: 'List items', description: 'Returns tenant items with pagination and relations.' }),
+      ApiOperation({
+        summary: 'List items',
+        description:
+          'Returns tenant items with optional pagination. Filter by `category_id` / `categoryId` (exact match on the Category FK) and `is_active`.',
+      }),
       ApiQuery({ name: 'page', required: false, type: Number, example: 1 }),
       ApiQuery({ name: 'limit', required: false, type: Number, example: 15 }),
+      ApiQuery({
+        name: 'category_id',
+        required: false,
+        type: Number,
+        example: 1,
+        description: 'Filter by Category ID. Alias: categoryId.',
+      }),
+      ApiQuery({
+        name: 'is_active',
+        required: false,
+        type: Boolean,
+        example: true,
+        description: 'Filter by Active toggle (true = active, false = inactive).',
+      }),
       ApiResponse({ status: 200, description: 'Items fetched successfully.' }),
     ),
 
   Search: () =>
     applyDecorators(
-      ApiOperation({ summary: 'Search items', description: 'Filters items by item_name.' }),
+      ApiOperation({
+        summary: 'Search items',
+        description:
+          'Filters items by item_name, is_active, and category_id / categoryId / category (exact Category FK match).',
+      }),
       ApiQuery({ name: 'item_name', required: false, type: String, example: 'Orange' }),
+      ApiQuery({
+        name: 'category_id',
+        required: false,
+        type: Number,
+        example: 1,
+        description: 'Filter by Category ID. Aliases: categoryId, category.',
+      }),
       ApiQuery({
         name: 'is_active',
         required: false,

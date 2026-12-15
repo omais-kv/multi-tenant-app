@@ -2,12 +2,15 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  JoinColumn,
   JoinTable,
   ManyToMany,
+  ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { ReportingCategory } from '../../reporting-categories/entities';
+import { Category } from '../../categories/entities';
 
 @Entity('items')
 export class Item {
@@ -16,6 +19,15 @@ export class Item {
 
   @Column({ name: 'item_name', type: 'varchar', length: 150 })
   itemName!: string;
+
+  /** Optional Category this item belongs to (Categories module). */
+  @Column({ name: 'category_id', type: 'int', nullable: true })
+  categoryId!: number | null;
+
+  /** RESTRICT keeps a category from being deleted while items still use it. */
+  @ManyToOne(() => Category, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'category_id' })
+  category!: Category | null;
 
   // @Column({ name: 'item_no', type: 'varchar', unique: true })
   // itemNo!: string;

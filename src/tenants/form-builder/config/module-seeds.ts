@@ -66,11 +66,17 @@ function generateFieldId(): string {
   return `fld_${timestamp}_${randomString}`;
 }
 
-/** Field key, DB column and payload key of the Active field on users, items, vendors and departments. */
+/** Field key, DB column and payload key of the Active field on users, items, vendors, departments and categories. */
 export const ACTIVE_FIELD_KEY = 'is_active';
 
 /** Modules whose default form includes the Active toggle (their tables have an `is_active` column). */
-export const ACTIVE_FIELD_MODULE_SLUGS: readonly string[] = ['users', 'items', 'vendors', 'departments'];
+export const ACTIVE_FIELD_MODULE_SLUGS: readonly string[] = [
+  'users',
+  'items',
+  'vendors',
+  'departments',
+  'categories',
+];
 
 /**
  * Stable, per-module field id (unlike the generated ids above) so the Active field can be
@@ -267,6 +273,11 @@ export function ensureLastActiveSeedField(
 export const REPORTING_GROUP_FIELD_KEY = 'reporting_group';
 export const REPORTING_GROUP_FIELD_ID = 'fld_reporting_group_items';
 export const REPORTING_GROUP_MODULE_SLUG = 'reporting-groups';
+
+/** Items default field "Category": dropdown fed by `/api/categories`, mapped to `items.category_id`. */
+export const ITEM_CATEGORY_FIELD_KEY = 'category_id';
+export const ITEM_CATEGORY_FIELD_ID = 'fld_category_items';
+export const ITEM_CATEGORY_MODULE_SLUG = 'categories';
 const LEGACY_REPORTING_GROUP_ENDPOINTS = ['reporting-categories', 'reporting_categories', 'reportingcategories'];
 
 function fieldIdentityValues(field: any): string[] {
@@ -366,6 +377,11 @@ export function ensureReportingGroupSeedField(
   }
 
   const next = [...fields];
+  const categoryIndex = next.findIndex(
+    (field) =>
+      String(field?.id || '').trim() === ITEM_CATEGORY_FIELD_ID ||
+      fieldIdentityValues(field).includes(ITEM_CATEGORY_FIELD_KEY),
+  );
   const vendorIndex = next.findIndex((field) => fieldIdentityValues(field).includes('vendor_id'));
   const activeIndex = next.findIndex(
     (field) =>
@@ -374,7 +390,9 @@ export function ensureReportingGroupSeedField(
   );
 
   let insertAt = next.length;
-  if (vendorIndex >= 0) {
+  if (categoryIndex >= 0) {
+    insertAt = categoryIndex + 1;
+  } else if (vendorIndex >= 0) {
     insertAt = vendorIndex + 1;
   } else if (activeIndex >= 0) {
     insertAt = activeIndex;
@@ -626,6 +644,187 @@ export function ensureDepartmentDescriptionSeedField(
   return { fields: next, changed: true };
 }
 
+/**
+ * Categories default field "Description": optional textarea mapped to the `description` text column,
+ * placed right after Category Name and before Active.
+ */
+export const CATEGORY_DESCRIPTION_FIELD_KEY = 'description';
+export const CATEGORY_DESCRIPTION_FIELD_ID = 'fld_description_categories';
+
+function buildCategoryDescriptionSchemaField(): Record<string, unknown> {
+  return {
+    id: CATEGORY_DESCRIPTION_FIELD_ID,
+    fieldKey: CATEGORY_DESCRIPTION_FIELD_KEY,
+    label: 'Description',
+    name: CATEGORY_DESCRIPTION_FIELD_KEY,
+    fieldTypeName: 'textarea',
+    placeholder: 'Enter Description',
+    helpText: null,
+    isRequired: false,
+    isEditable: true,
+    isUnique: false,
+    isReadonly: false,
+    isSystemField: true,
+    systemMappingKey: CATEGORY_DESCRIPTION_FIELD_KEY,
+    isShow: true,
+  };
+}
+
+function isCategoryNameField(field: any): boolean {
+  return (
+    fieldIdentityValues(field).includes('name') ||
+    String(field?.label || '').trim().toLowerCase() === 'category name'
+  );
+}
+
+function isCategoryDescriptionField(field: any): boolean {
+  if (!field || typeof field !== 'object') return false;
+  return (
+    String(field.id || '').trim() === CATEGORY_DESCRIPTION_FIELD_ID ||
+    fieldIdentityValues(field).includes(CATEGORY_DESCRIPTION_FIELD_KEY)
+  );
+}
+
+/**
+ * Adds the Description textarea to an existing Categories form schema when it is missing
+ * (existing tenants). Inserted right after Category Name; if there is no name field, just
+ * before the Active field, otherwise appended. Empty schemas are left alone. Idempotent.
+ */
+export function ensureCategoryDescriptionSeedField(
+  fields: any[],
+  moduleSlug: string,
+): { fields: any[]; changed: boolean } {
+  if (moduleSlug !== 'categories' || !Array.isArray(fields) || !fields.length) {
+    return { fields, changed: false };
+  }
+
+  const existingIndex = fields.findIndex((field) => isCategoryDescriptionField(field));
+  if (existingIndex >= 0) {
+    const nameIndex = fields.findIndex((field) => isCategoryNameField(field));
+    if (nameIndex >= 0 && existingIndex === nameIndex - 1) {
+      const moved = [...fields];
+      const [description] = moved.splice(existingIndex, 1);
+      moved.splice(nameIndex, 0, description);
+      return { fields: moved, changed: true };
+    }
+    return { fields, changed: false };
+  }
+
+  const next = [...fields];
+  const nameIndex = next.findIndex((field) => isCategoryNameField(field));
+  const activeIndex = next.findIndex(
+    (field) =>
+      String(field?.id || '').trim() === 'fld_is_active_categories' ||
+      fieldIdentityValues(field).includes(ACTIVE_FIELD_KEY),
+  );
+
+  let insertAt = next.length;
+  if (nameIndex >= 0) {
+    insertAt = nameIndex + 1;
+  } else if (activeIndex >= 0) {
+    insertAt = activeIndex;
+  }
+
+  const anchor = next[insertAt - 1] ?? next[insertAt];
+  const descriptionField: Record<string, unknown> = buildCategoryDescriptionSchemaField();
+  if (anchor && typeof anchor === 'object') {
+    if ('sortOrder' in anchor) descriptionField.sortOrder = insertAt;
+    if ('order' in anchor) descriptionField.order = insertAt;
+  }
+
+  next.splice(insertAt, 0, descriptionField);
+  return { fields: next, changed: true };
+}
+
+function buildItemCategorySchemaField(): Record<string, unknown> {
+  return {
+    id: ITEM_CATEGORY_FIELD_ID,
+    fieldKey: ITEM_CATEGORY_FIELD_KEY,
+    label: 'Category',
+    name: ITEM_CATEGORY_FIELD_KEY,
+    fieldTypeName: 'dropdown',
+    placeholder: 'Select category',
+    helpText: null,
+    isRequired: false,
+    isEditable: true,
+    isUnique: false,
+    isReadonly: false,
+    isSystemField: true,
+    systemMappingKey: ITEM_CATEGORY_FIELD_KEY,
+    isShow: true,
+    optionSource: {
+      type: 'dynamic',
+      method: 'GET',
+      endpoint: ITEM_CATEGORY_MODULE_SLUG,
+      response: {
+        dataPath: 'data',
+        labelKey: 'name',
+        valueKey: 'id',
+      },
+    },
+  };
+}
+
+function isItemCategoryField(field: any): boolean {
+  return (
+    field &&
+    typeof field === 'object' &&
+    (String(field.id || '').trim() === ITEM_CATEGORY_FIELD_ID ||
+      fieldIdentityValues(field).includes(ITEM_CATEGORY_FIELD_KEY) ||
+      String(field.label || '').trim().toLowerCase() === 'category')
+  );
+}
+
+/**
+ * Adds the Category dropdown to an existing Items form schema when it is missing
+ * (existing tenants). Inserted right after Vendor, else before Reporting Group / Active.
+ * Empty schemas are left alone. Idempotent.
+ */
+export function ensureItemCategorySeedField(
+  fields: any[],
+  moduleSlug: string,
+): { fields: any[]; changed: boolean } {
+  if (moduleSlug !== 'items' || !Array.isArray(fields) || !fields.length) {
+    return { fields, changed: false };
+  }
+
+  if (fields.some((field) => isItemCategoryField(field))) {
+    return { fields, changed: false };
+  }
+
+  const next = [...fields];
+  const vendorIndex = next.findIndex((field) => fieldIdentityValues(field).includes('vendor_id'));
+  const reportingIndex = next.findIndex(
+    (field) =>
+      String(field?.id || '').trim() === REPORTING_GROUP_FIELD_ID ||
+      fieldIdentityValues(field).includes(REPORTING_GROUP_FIELD_KEY),
+  );
+  const activeIndex = next.findIndex(
+    (field) =>
+      String(field?.id || '').trim() === 'fld_is_active_items' ||
+      fieldIdentityValues(field).includes(ACTIVE_FIELD_KEY),
+  );
+
+  let insertAt = next.length;
+  if (vendorIndex >= 0) {
+    insertAt = vendorIndex + 1;
+  } else if (reportingIndex >= 0) {
+    insertAt = reportingIndex;
+  } else if (activeIndex >= 0) {
+    insertAt = activeIndex;
+  }
+
+  const anchor = next[insertAt - 1] ?? next[insertAt];
+  const categoryField: Record<string, unknown> = buildItemCategorySchemaField();
+  if (anchor && typeof anchor === 'object') {
+    if ('sortOrder' in anchor) categoryField.sortOrder = insertAt;
+    if ('order' in anchor) categoryField.order = insertAt;
+  }
+
+  next.splice(insertAt, 0, categoryField);
+  return { fields: next, changed: true };
+}
+
 const userDefaultFields: readonly FormBuilderFieldSeed[] = [
   {
     id: generateFieldId(),
@@ -867,6 +1066,27 @@ const itemsDefaultFields: readonly FormBuilderFieldSeed[] = [
       type: 'dynamic',
       method: 'GET',
       endpoint: 'vendors',
+      response: {
+        dataPath: 'data',
+        labelKey: 'name',
+        valueKey: 'id',
+      },
+    },
+  },
+  {
+    id: ITEM_CATEGORY_FIELD_ID,
+    key: ITEM_CATEGORY_FIELD_KEY,
+    label: 'Category',
+    name: ITEM_CATEGORY_FIELD_KEY,
+    type: 'dropdown',
+    isEditable: true,
+    isSystemField: true,
+    systemMappingKey: ITEM_CATEGORY_FIELD_KEY,
+    placeholder: 'Select category',
+    optionSource: {
+      type: 'dynamic',
+      method: 'GET',
+      endpoint: ITEM_CATEGORY_MODULE_SLUG,
       response: {
         dataPath: 'data',
         labelKey: 'name',
@@ -1125,6 +1345,38 @@ const departmentDefaultFields: readonly FormBuilderFieldSeed[] = [
   buildActiveFieldSeed('departments'),
 ];
 
+/**
+ * Categories default form: Category Name, Description and Active.
+ * Items link to a category through `category_id` and show a Category dropdown fed by this module.
+ */
+const categoryDefaultFields: readonly FormBuilderFieldSeed[] = [
+  {
+    id: generateFieldId(),
+    key: 'name',
+    label: 'Category Name',
+    name: 'name',
+    type: 'text',
+    isRequired: true,
+    isEditable: true,
+    isSystemField: true,
+    systemMappingKey: 'name',
+    placeholder: 'Enter Category Name',
+  },
+  {
+    id: CATEGORY_DESCRIPTION_FIELD_ID,
+    key: CATEGORY_DESCRIPTION_FIELD_KEY,
+    label: 'Description',
+    name: CATEGORY_DESCRIPTION_FIELD_KEY,
+    type: 'textarea',
+    isRequired: false,
+    isEditable: true,
+    isSystemField: true,
+    systemMappingKey: CATEGORY_DESCRIPTION_FIELD_KEY,
+    placeholder: 'Enter Description',
+  },
+  buildActiveFieldSeed('categories'),
+];
+
 const locationDefaultFields: readonly FormBuilderFieldSeed[] = [
   {
     id: generateFieldId(),
@@ -1251,6 +1503,7 @@ export const FORM_BUILDER_MODULE_SEEDS: readonly FormBuilderModuleSeed[] = [
   { slug: 'items', name: 'Items', type: 'dynamic', defaultFields: itemsDefaultFields },
   { slug: 'vendors', name: 'Vendors', type: 'dynamic', defaultFields: vendorDefaultFields },
   { slug: 'departments', name: 'Departments', type: 'dynamic', defaultFields: departmentDefaultFields },
+  { slug: 'categories', name: 'Categories', type: 'dynamic', defaultFields: categoryDefaultFields },
   { slug: 'jobpositions', name: 'Job Positions', type: 'static' },
   { slug: 'locations', name: 'Locations', type: 'static' },
   { slug: 'reporting-groups', name: 'Reporting Groups', type: 'static' },

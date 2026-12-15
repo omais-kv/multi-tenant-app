@@ -19,7 +19,9 @@ import {
   ensureActiveSeedField,
   ensureLastActiveSeedField,
   ensureReportingGroupSeedField,
+  ensureItemCategorySeedField,
   ensureDepartmentDescriptionSeedField,
+  ensureCategoryDescriptionSeedField,
   ensureUserDepartmentSeedField,
   FORM_BUILDER_MODULE_SEEDS,
   FormBuilderFieldSeed,
@@ -203,15 +205,24 @@ export class FormsService {
     );
     const { fields: withActive, changed: activeChanged } = ensureActiveSeedField(withImage, slug);
     const { fields: withLastActive, changed: lastActiveChanged } = ensureLastActiveSeedField(withActive, slug);
-    const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(
+    const { fields: withItemCategory, changed: itemCategoryChanged } = ensureItemCategorySeedField(
       withLastActive,
+      slug,
+    );
+    const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(
+      withItemCategory,
       slug,
     );
     const { fields: withUserDepartment, changed: userDepartmentChanged } = ensureUserDepartmentSeedField(
       withReportingGroup,
       slug,
     );
-    const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withUserDepartment, slug);
+    const { fields: withDepartmentDescription, changed: departmentDescriptionChanged } =
+      ensureDepartmentDescriptionSeedField(withUserDepartment, slug);
+    const { fields, changed: descriptionChanged } = ensureCategoryDescriptionSeedField(
+      withDepartmentDescription,
+      slug,
+    );
 
     if (
       !idsChanged &&
@@ -219,8 +230,10 @@ export class FormsService {
       !imageChanged &&
       !activeChanged &&
       !lastActiveChanged &&
+      !itemCategoryChanged &&
       !reportingGroupChanged &&
       !userDepartmentChanged &&
+      !departmentDescriptionChanged &&
       !descriptionChanged
     ) {
       return form;
@@ -674,21 +687,32 @@ export class FormsService {
           this.repairIdentityFieldsReadonly(rawFields);
         const { fields: withActive, changed: activeChanged } = ensureActiveSeedField(repairedFields, slug);
         const { fields: withLastActive, changed: lastActiveChanged } = ensureLastActiveSeedField(withActive, slug);
-        const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(
+        const { fields: withItemCategory, changed: itemCategoryChanged } = ensureItemCategorySeedField(
           withLastActive,
+          slug,
+        );
+        const { fields: withReportingGroup, changed: reportingGroupChanged } = ensureReportingGroupSeedField(
+          withItemCategory,
           slug,
         );
         const { fields: withUserDepartment, changed: userDepartmentChanged } = ensureUserDepartmentSeedField(
           withReportingGroup,
           slug,
         );
-        const { fields, changed: descriptionChanged } = ensureDepartmentDescriptionSeedField(withUserDepartment, slug);
+        const { fields: withDepartmentDescription, changed: departmentDescriptionChanged } =
+          ensureDepartmentDescriptionSeedField(withUserDepartment, slug);
+        const { fields, changed: descriptionChanged } = ensureCategoryDescriptionSeedField(
+          withDepartmentDescription,
+          slug,
+        );
         const changed =
           repairChanged ||
           activeChanged ||
           lastActiveChanged ||
+          itemCategoryChanged ||
           reportingGroupChanged ||
           userDepartmentChanged ||
+          departmentDescriptionChanged ||
           descriptionChanged;
         if (changed) {
           activeVersion.schemaSnapshot = {

@@ -17,7 +17,10 @@ describe('Reporting Group default field on Items', () => {
       optionSource: { type: 'dynamic', endpoint: 'reporting-groups' },
     });
     const vendorIndex = fields.findIndex((f) => f.key === 'vendor_id');
-    expect(fields.indexOf(matches[0])).toBe(vendorIndex + 1);
+    const categoryIndex = fields.findIndex((f) => f.key === 'category_id');
+    // Category sits between Vendor and Reporting Group on the default Items form.
+    expect(categoryIndex).toBe(vendorIndex + 1);
+    expect(fields.indexOf(matches[0])).toBe(categoryIndex + 1);
   });
 
   describe('ensureReportingGroupSeedField', () => {
