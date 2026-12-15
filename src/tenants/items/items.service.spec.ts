@@ -77,14 +77,22 @@ describe('ItemsService dynamic fields', () => {
   it('create stores custom fields in entity_dynamic_data and returns field-id keyed data', async () => {
     const { moduleRepo, formRepo, versionRepo } = buildSchemaRepos();
 
+    const savedItem = {
+      id: 1,
+      itemName: 'Beef Sirloin',
+      categoryId: null,
+      category: null,
+      reportingCategories: [],
+      createdAt: new Date('2026-01-01'),
+      updatedAt: new Date('2026-01-01'),
+    };
     const itemRepo = {
       create: jest.fn().mockImplementation((payload) => ({ ...payload })),
       save: jest.fn().mockImplementation(async (payload) => ({
-        id: 1,
+        ...savedItem,
         itemName: payload.itemName,
-        createdAt: new Date('2026-01-01'),
-        updatedAt: new Date('2026-01-01'),
       })),
+      findOne: jest.fn().mockResolvedValue(savedItem),
     };
 
     const dynamicRepo = {
@@ -138,14 +146,22 @@ describe('ItemsService dynamic fields', () => {
   it('create accepts fld_* keyed payload from the form builder', async () => {
     const { moduleRepo, formRepo, versionRepo } = buildSchemaRepos();
 
+    const savedItem = {
+      id: 2,
+      itemName: 'Chicken Breast',
+      categoryId: null,
+      category: null,
+      reportingCategories: [],
+      createdAt: new Date('2026-01-01'),
+      updatedAt: new Date('2026-01-01'),
+    };
     const itemRepo = {
       create: jest.fn().mockImplementation((payload) => ({ ...payload })),
       save: jest.fn().mockImplementation(async (payload) => ({
-        id: 2,
+        ...savedItem,
         itemName: payload.itemName,
-        createdAt: new Date('2026-01-01'),
-        updatedAt: new Date('2026-01-01'),
       })),
+      findOne: jest.fn().mockResolvedValue(savedItem),
     };
 
     const dynamicRepo = {
@@ -302,12 +318,17 @@ describe('ItemsService dynamic fields', () => {
   it('paginate returns field-id keyed rows', async () => {
     const { moduleRepo, formRepo, versionRepo } = buildSchemaRepos();
 
+    const rows = [{ id: 1, itemName: 'Beef Sirloin', createdAt: new Date(), updatedAt: new Date() }];
+    const qb: any = {
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      getManyAndCount: jest.fn().mockResolvedValue([rows, 1]),
+    };
     const itemRepo = {
-      find: jest.fn().mockResolvedValue([]),
-      findAndCount: jest.fn().mockResolvedValue([
-        [{ id: 1, itemName: 'Beef Sirloin', createdAt: new Date(), updatedAt: new Date() }],
-        1,
-      ]),
+      createQueryBuilder: jest.fn().mockReturnValue(qb),
+      find: jest.fn().mockResolvedValue(rows),
     };
 
     const dynamicRepo = {
@@ -331,6 +352,7 @@ describe('ItemsService dynamic fields', () => {
 
     const result = await service.paginate(req, 1, [], 15);
 
+    expect(itemRepo.createQueryBuilder).toHaveBeenCalledWith('item');
     expect(result.success).toBe(true);
     expect(result.meta.total).toBe(1);
     expect(result.data[0].fld_item_name).toBe('Beef Sirloin');
