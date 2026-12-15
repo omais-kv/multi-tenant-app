@@ -7,6 +7,7 @@ import {LocationsModule} from "./locations/locations.module";
 import {JobPositionsModule} from "./job-positions/job-positions.module";
 import {VendorsModule} from './vendors/vendors.module';
 import { DepartmentsModule } from './departments/departments.module';
+import { CategoriesModule } from './categories/categories.module';
 import { TenantMailAdminModule } from './mail/tenant-mail-admin.module';
 import { ReportingGroupsModule } from './reporting-groups/reporting-groups.module';
 import { ReportingCategoriesModule } from './reporting-categories/reporting-categories.module';
@@ -25,6 +26,7 @@ import { UploadsModule } from './uploads';
     LocationsModule,
     JobPositionsModule,
     DepartmentsModule,
+    CategoriesModule,
     VendorsModule,
     TenantMailAdminModule,
     ReportingGroupsModule,

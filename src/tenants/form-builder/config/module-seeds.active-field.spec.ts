@@ -21,7 +21,13 @@ describe('Active (is_active) default field', () => {
       ]);
       expect(toggleFieldSchemaExtras(active[0] as any)).toEqual({ defaultValue: true });
     }
-    expect([...ACTIVE_FIELD_MODULE_SLUGS].sort()).toEqual(['departments', 'items', 'users', 'vendors']);
+    expect([...ACTIVE_FIELD_MODULE_SLUGS].sort()).toEqual([
+      'categories',
+      'departments',
+      'items',
+      'users',
+      'vendors',
+    ]);
   });
 
   it('toggleFieldSchemaExtras only applies to the Active radio field', () => {

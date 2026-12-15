@@ -97,6 +97,7 @@ export class DataCollectionPermissionsSeeder implements ISeeder {
           'view-location',
           'view-job-position',
           'view-department',
+          'view-category',
         ];
 
         const employeePermissions: Permission[] = [];
