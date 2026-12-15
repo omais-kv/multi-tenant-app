@@ -1190,13 +1190,17 @@ export class UsersService extends TenantAbstractService<User> {
   private async assertUsersNotLinkedToTemplates(req: any, userIds: number[], isBulk: boolean): Promise<void> {
     if (!userIds.length) return;
 
+    // Soft-deleted templates leave cancelled assignment rows behind; only live
+    // templates should block user deletion. The template join excludes deleted_at.
     const assignmentRepo = req.tenantConnection.getRepository(DataCollectionAssignment);
-    const assignments = await assignmentRepo.find({
-      where: { assigneeUserId: In(userIds) } as any,
-      select: ['templateId', 'assigneeUserId'],
-    });
+    const linkedCount = await assignmentRepo
+      .createQueryBuilder('assignment')
+      .innerJoin('assignment.template', 'template')
+      .where('assignment.assigneeUserId IN (:...userIds)', { userIds })
+      .andWhere('template.deletedAt IS NULL')
+      .getCount();
 
-    if (assignments.length) {
+    if (linkedCount > 0) {
       throw new ConflictException(this.getTemplateLinkDeleteMessage(isBulk));
     }
   }
