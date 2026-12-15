@@ -423,10 +423,14 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
     private async assertNotLinkedToTemplates(req: any, jobPositionIds: number[]): Promise<void> {
         if (!jobPositionIds.length) return;
         const assignmentRepo = req.tenantConnection.getRepository(DataCollectionAssignment);
-        const assignments = await assignmentRepo.find({
-            where: {jobPositionId: In(jobPositionIds)} as any,
-            select: ['templateId', 'jobPositionId'],
-        });
+        // Soft-deleted templates leave cancelled assignment rows; only live templates block delete.
+        const assignments = await assignmentRepo
+            .createQueryBuilder('assignment')
+            .innerJoin('assignment.template', 'template')
+            .where('assignment.jobPositionId IN (:...jobPositionIds)', { jobPositionIds })
+            .andWhere('template.deletedAt IS NULL')
+            .select(['assignment.id', 'assignment.templateId', 'assignment.jobPositionId'])
+            .getMany();
         const templateIds = new Set(assignments.map((row) => row.templateId));
 
         const templateRepo = req.tenantConnection.getRepository(DataCollectionTemplate);
@@ -457,14 +461,16 @@ export class JobPositionsService extends TenantAbstractService<JobPosition> {
         }
 
         const assignmentRepo = req.tenantConnection.getRepository(DataCollectionAssignment);
-        const assignments = await assignmentRepo.find({
-            where: {jobPositionId: In(jobPositionIds)} as any,
-            select: ['templateId', 'jobPositionId'],
-        });
+        const assignments = await assignmentRepo
+            .createQueryBuilder('assignment')
+            .innerJoin('assignment.template', 'template')
+            .where('assignment.jobPositionId IN (:...jobPositionIds)', { jobPositionIds })
+            .andWhere('template.deletedAt IS NULL')
+            .getCount();
         const templateRepo = req.tenantConnection.getRepository(DataCollectionTemplate);
         const templates = await templateRepo.find();
         const linkedToTemplate =
-            assignments.length > 0 ||
+            assignments > 0 ||
             templates.some((template) => templateSchemaContainsReference(template.schema, 'jobpositions', jobPositionIds));
 
         if (linkedUserIds.size && linkedToTemplate) {
