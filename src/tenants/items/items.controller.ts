@@ -21,15 +21,24 @@ export class ItemsController {
   @TenantAccess('view-item')
   @Get()
   @TenantItemsSwagger.FindAll()
-  findAll(@Req() req, @Query('page') page?: number, @Query('limit') limit?: number) {
+  findAll(
+    @Req() req,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('category_id') categoryIdSnake?: string,
+    @Query('categoryId') categoryIdCamel?: string,
+    @Query('is_active') isActive?: string,
+  ) {
     const parsedPage = Number(page);
     const parsedLimit = limit === undefined ? undefined : Number(limit);
+    const categoryId = categoryIdCamel || categoryIdSnake;
 
     return this.itemsService.paginate(
       req,
       Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1,
       [],
       Number.isFinite(parsedLimit) ? parsedLimit : undefined,
+      { category_id: categoryId, is_active: isActive },
     );
   }
 

@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, InternalServerError
 import { DataSource, In, Repository } from 'typeorm';
 import { TenantAbstractService } from '../../common/abstract';
 import { Item } from './entities';
+import { Category } from '../categories/entities';
 import { ReportingCategory } from '../reporting-categories/entities';
 import { DynamicFieldsService, DynamicSchemaContext } from '../form-builder/services';
 import { DataCollectionTemplate } from '../data-collection/entities';
@@ -21,6 +22,7 @@ export class ItemsService extends TenantAbstractService<Item> {
   private readonly fallbackSystemFieldKeys = new Set([
     'id',
     'item_name',
+    'category_id',
     'is_active',
     'created_at',
     'updated_at',
@@ -30,6 +32,8 @@ export class ItemsService extends TenantAbstractService<Item> {
 
   private readonly relationFieldAliases: Record<string, string> = {
     isActive: 'is_active',
+    categoryId: 'category_id',
+    category: 'category_id',
   };
 
   private readonly ignoredPayloadKeys = new Set([
@@ -105,6 +109,51 @@ export class ItemsService extends TenantAbstractService<Item> {
         {} as Record<string, string>,
       ),
     });
+  }
+
+  private coerceRelationId(value: unknown): number | null {
+    if (value === undefined || value === null || value === '') return null;
+    if (value && typeof value === 'object' && 'id' in (value as object)) {
+      return this.coerceRelationId((value as { id: unknown }).id);
+    }
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
+
+  /** Category shown on item responses: id, name and its Active flag. */
+  private toCategorySummary(category?: Category | null) {
+    if (!category) return null;
+    return { id: category.id, name: category.name, is_active: category.isActive ?? true };
+  }
+
+  /**
+   * A category can be newly assigned only while it exists and is active. Keeping the category an
+   * item already has is always allowed, even if the category was deactivated afterwards.
+   */
+  private async assertCategoryAssignable(
+    req: any,
+    categoryId: number,
+    currentCategoryId: number | null = null,
+  ): Promise<void> {
+    const category = await req.tenantConnection.getRepository(Category).findOne({
+      where: { id: categoryId } as any,
+    });
+    if (!category) {
+      throw new BadRequestException('The selected category does not exist.');
+    }
+    if (!category.isActive && categoryId !== currentCategoryId) {
+      throw new BadRequestException(
+        'The selected category is inactive. Please choose an active category.',
+      );
+    }
+  }
+
+  private extractCategoryId(payload: Record<string, any>): number | null | undefined {
+    const presentKey = ['category_id', 'categoryId', 'category'].find((key) =>
+      Object.prototype.hasOwnProperty.call(payload, key),
+    );
+    if (!presentKey) return undefined;
+    return this.coerceRelationId(payload[presentKey]);
   }
 
   private applyStaticPayloadToItem(
@@ -210,12 +259,18 @@ export class ItemsService extends TenantAbstractService<Item> {
     const resolvedDynamic = this.applyReportingGroupFromRelations(dynamicData, item, context);
     return this.dynamicFields.buildResponse(
       context,
-      { item_name: item.itemName, is_active: item.isActive ?? true },
+      {
+        item_name: item.itemName,
+        category_id: item.categoryId ?? null,
+        is_active: item.isActive ?? true,
+      },
       resolvedDynamic,
       {
         id: item.id,
         // Dropdown optionSource uses labelKey: 'name'.
         name: item.itemName,
+        categoryId: item.categoryId ?? null,
+        category: this.toCategorySummary(item.category),
         // Flat flag so dropdown/lookup consumers can hide inactive records client-side.
         is_active: item.isActive ?? true,
         created_at: item.createdAt,
@@ -257,13 +312,23 @@ export class ItemsService extends TenantAbstractService<Item> {
           ? await this.resolveReportingCategories(req, reportingCategoryIds)
           : undefined;
 
+      const categoryId = this.extractCategoryId({ ...normalized, ...staticPayload });
+      if (categoryId !== undefined && categoryId !== null) {
+        await this.assertCategoryAssignable(req, categoryId);
+      }
+
       const entity = repo.create({
         createdBy: this.coerceId(body.createdBy) ?? actor,
         updatedBy: this.coerceId(body.updatedBy) ?? actor,
+        categoryId: categoryId === undefined ? null : categoryId,
         ...(reportingCategories !== undefined ? { reportingCategories } : {}),
       });
       this.applyStaticPayloadToItem(entity, staticPayload, true);
       const saved = await repo.save(entity);
+      const hydrated = await repo.findOne({
+        where: { id: saved.id } as any,
+        relations: ['reportingCategories', 'category'],
+      });
 
       await this.dynamicFields.upsertDynamicRow(
         req,
@@ -281,7 +346,7 @@ export class ItemsService extends TenantAbstractService<Item> {
         success: true,
         message: 'Item created successfully',
         tenant: req.tenantConnection.options.database,
-        data: this.buildItemResponse(saved, dynamicData, context),
+        data: this.buildItemResponse(hydrated || saved, dynamicData, context),
       };
     } catch (error) {
       if (error instanceof BadRequestException) throw error;
@@ -301,7 +366,7 @@ export class ItemsService extends TenantAbstractService<Item> {
 
       const entity = await repo.findOne({
         where: { id } as any,
-        relations: reportingCategoryIds !== undefined ? ['reportingCategories'] : [],
+        relations: ['reportingCategories', 'category'],
       });
       if (!entity) {
         throw new NotFoundException(`Item with ID ${id} not found`);
@@ -320,15 +385,28 @@ export class ItemsService extends TenantAbstractService<Item> {
         context,
       ));
 
+      const categoryId = this.extractCategoryId({ ...normalized, ...staticPayload });
+
       this.applyStaticPayloadToItem(entity, staticPayload, false);
       const updatedBy = this.coerceId(body.updatedBy) ?? actor;
       if (updatedBy !== null) entity.updatedBy = updatedBy;
+
+      if (categoryId !== undefined) {
+        if (categoryId !== null) {
+          await this.assertCategoryAssignable(req, categoryId, entity.categoryId ?? null);
+        }
+        entity.categoryId = categoryId;
+      }
 
       if (reportingCategoryIds !== undefined) {
         entity.reportingCategories = await this.resolveReportingCategories(req, reportingCategoryIds);
       }
 
       const saved = await repo.save(entity);
+      const hydrated = await repo.findOne({
+        where: { id: saved.id } as any,
+        relations: ['reportingCategories', 'category'],
+      });
 
       if (Object.keys(dynamicPayload).length) {
         const existing = await this.dynamicFields.loadDynamicRow(req, context.moduleId, saved.id, context);
@@ -343,13 +421,18 @@ export class ItemsService extends TenantAbstractService<Item> {
         );
       }
 
-      const dynamicData = await this.dynamicFields.loadDynamicRow(req, context.moduleId, saved.id, context);
+      const dynamicData = await this.dynamicFields.loadDynamicRow(
+        req,
+        context.moduleId,
+        (hydrated || saved).id,
+        context,
+      );
 
       return {
         success: true,
         message: 'Item updated successfully',
         tenant: req.tenantConnection.options.database,
-        data: this.buildItemResponse(saved, dynamicData, context),
+        data: this.buildItemResponse(hydrated || saved, dynamicData, context),
       };
     } catch (error) {
       if (error instanceof NotFoundException || error instanceof BadRequestException) throw error;
@@ -365,29 +448,62 @@ export class ItemsService extends TenantAbstractService<Item> {
   private async loadReportingCategoriesFor(repo: Repository<Item>, items: Item[]): Promise<void> {
     const ids = items.map((item) => item.id).filter((id) => id !== undefined && id !== null);
     if (!ids.length) return;
-    const withCategories = await repo.find({
+    const withRelations = await repo.find({
       where: { id: In(ids) } as any,
-      relations: ['reportingCategories'],
+      relations: ['reportingCategories', 'category'],
     });
-    const byId = new Map(withCategories.map((item) => [item.id, item.reportingCategories || []]));
+    const byId = new Map(
+      withRelations.map((item) => [
+        item.id,
+        {
+          reportingCategories: item.reportingCategories || [],
+          category: item.category ?? null,
+          categoryId: item.categoryId ?? null,
+        },
+      ]),
+    );
     for (const item of items) {
-      item.reportingCategories = byId.get(item.id) ?? [];
+      const related = byId.get(item.id);
+      item.reportingCategories = related?.reportingCategories ?? [];
+      item.category = related?.category ?? null;
+      item.categoryId = related?.categoryId ?? item.categoryId ?? null;
     }
   }
 
-  async paginate(req: any, page = 1, relations: string[] = [], limit?: number): Promise<any> {
+  async paginate(
+    req: any,
+    page = 1,
+    relations: string[] = [],
+    limit?: number,
+    filters: { category_id?: string | number; is_active?: string | boolean } = {},
+  ): Promise<any> {
     try {
       const repo = this.getRepo(req);
       const parsedLimit = limit !== undefined ? Number(limit) : undefined;
       const currentPage = Math.max(Number(page) || 1, 1);
-      const queryOptions: any = { order: { id: 'DESC' } as any };
+      const qb = repo.createQueryBuilder('item');
 
-      if (parsedLimit && parsedLimit > 0) {
-        queryOptions.take = Math.min(Math.max(parsedLimit, 1), 100);
-        queryOptions.skip = (currentPage - 1) * queryOptions.take;
+      const categoryId = this.coerceRelationId(
+        filters?.category_id ?? (filters as any)?.categoryId ?? (filters as any)?.category,
+      );
+      if (categoryId !== null) {
+        qb.andWhere('item.categoryId = :categoryId', { categoryId });
       }
 
-      const [data, total] = await repo.findAndCount(queryOptions);
+      const activeFilter = this.dynamicFields.parseBooleanFlag(filters?.is_active);
+      if (activeFilter !== undefined) {
+        qb.andWhere('item.isActive = :isActive', { isActive: activeFilter });
+      }
+
+      qb.orderBy('item.id', 'DESC');
+
+      let take: number | undefined;
+      if (parsedLimit && parsedLimit > 0) {
+        take = Math.min(Math.max(parsedLimit, 1), 100);
+        qb.take(take).skip((currentPage - 1) * take);
+      }
+
+      const [data, total] = await qb.getManyAndCount();
       await this.loadReportingCategoriesFor(repo, data);
       const context = await this.getContext(req);
       const dynamicRows = await this.dynamicFields.loadDynamicRows(
@@ -403,7 +519,7 @@ export class ItemsService extends TenantAbstractService<Item> {
         meta: {
           total,
           page: currentPage,
-          lastPage: queryOptions.take ? Math.ceil(total / queryOptions.take) || 1 : 1,
+          lastPage: take ? Math.ceil(total / take) || 1 : 1,
         },
         data: data.map((item) => this.buildItemResponse(item, dynamicRows.get(item.id) || {}, context)),
       };
@@ -418,7 +534,7 @@ export class ItemsService extends TenantAbstractService<Item> {
       const repo = this.getRepo(req);
       const entity = await repo.findOne({
         where: { id } as any,
-        relations: ['reportingCategories'],
+        relations: ['reportingCategories', 'category'],
       });
       if (!entity) {
         throw new NotFoundException(`Item with ID ${id} not found`);
@@ -471,6 +587,11 @@ export class ItemsService extends TenantAbstractService<Item> {
           const isActive = this.dynamicFields.parseBooleanFlag(value);
           if (isActive !== undefined) {
             qb.andWhere('item.isActive = :isActive', { isActive });
+          }
+        } else if (canonicalKey === 'category_id' || key === 'categoryId' || key === 'category') {
+          const categoryId = this.coerceRelationId(value);
+          if (categoryId !== null) {
+            qb.andWhere('item.categoryId = :categoryId', { categoryId });
           }
         } else {
           trueDynamicFilters[key] = value;

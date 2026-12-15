@@ -74,6 +74,8 @@ export function resolveModuleFromPath(path: string): PlanModuleKey | null {
   if (stripped.startsWith('/api/departments')) return 'jobpositions';
   if (stripped.startsWith('/api/locations')) return 'locations';
   if (stripped.startsWith('/api/vendors')) return 'vendors';
+  // Categories are linked to items and share their plan module.
+  if (stripped.startsWith('/api/categories')) return 'items';
   if (stripped.startsWith('/api/items') || stripped.startsWith('/api/products')) return 'items';
   if (stripped.startsWith('/api/users')) return 'users';
   if (stripped.startsWith('/api/roles') || stripped.startsWith('/api/permissions')) return 'roles';

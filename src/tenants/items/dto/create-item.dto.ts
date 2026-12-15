@@ -15,6 +15,16 @@ export class CreateItemDto {
 
   @ApiPropertyOptional({
     description:
+      'Category this item belongs to (categories.id). Must be an existing, active category. Aliases: categoryId, category. Null clears it.',
+    example: 1,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  category_id?: number | null;
+
+  @ApiPropertyOptional({
+    description:
       'Default Reporting Group field: reporting category id (reporting_categories). Synced with the item <-> reporting category assignment. Aliases: reporting_category_id, reporting_category_ids, reportingCategoryIds. Null clears it.',
     example: 7,
   })
