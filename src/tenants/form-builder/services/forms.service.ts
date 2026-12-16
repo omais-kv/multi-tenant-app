@@ -27,6 +27,7 @@ import {
   FormBuilderFieldSeed,
   FormBuilderModuleType,
   resolveFormBuilderModuleType,
+  resolveSeedFieldWidth,
   toggleFieldSchemaExtras,
 } from '../config/module-seeds';
 import { AuditLogService } from './audit-log.service';
@@ -325,6 +326,7 @@ export class FormsService {
       isSystemField: false,
       systemMappingKey: null,
       isShow: item.isShow ?? true,
+      width: resolveSeedFieldWidth(item),
       order: index,
       referenceImages:
         item.referenceImages?.length
@@ -619,6 +621,7 @@ export class FormsService {
         isSystemField: item.isSystemField ?? false,
         systemMappingKey: item.isSystemField ? (item.systemMappingKey ?? item.key) : null,
         isShow: item.isShow ?? true,
+        width: resolveSeedFieldWidth(item),
         ...toggleFieldSchemaExtras(item),
         ...(item.optionSource ? { optionSource: item.optionSource } : {}),
         ...(item.type === 'dropdown' || item.options?.length

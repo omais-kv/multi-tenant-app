@@ -28,6 +28,7 @@ import {isValidIanaTimeZone} from '../../common/utils/timezone.util';
 import {
   FORM_BUILDER_MODULE_SEEDS,
   FormBuilderFieldSeed,
+  resolveSeedFieldWidth,
   toggleFieldSchemaExtras,
 } from '../../tenants/form-builder/config/module-seeds';
 import {
@@ -1120,6 +1121,7 @@ export class TenantsService {
           isSystemField: item.isSystemField ?? false,
           systemMappingKey: item.isSystemField ? (item.systemMappingKey ?? item.key) : null,
           isShow: item.isShow ?? true,
+          width: resolveSeedFieldWidth(item),
           ...toggleFieldSchemaExtras(item),
           ...(item.type === 'image'
             ? {
