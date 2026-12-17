@@ -161,7 +161,7 @@ describe('BillingService', () => {
     });
 
     const result = await service.getTenantEntitlements('acme');
-    expect(result.allowedModules).toEqual(['dashboard', 'users', 'items']);
+    expect(result.allowedModules).toEqual(['dashboard', 'users', 'items', 'reporting-groups']);
     expect(result.plan).toEqual({ id: 1, name: 'Basic', slug: 'basic' });
   });
 

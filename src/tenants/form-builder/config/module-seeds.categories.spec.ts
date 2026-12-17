@@ -93,6 +93,7 @@ describe('Items Category dropdown seed', () => {
       id: ITEM_CATEGORY_FIELD_ID,
       label: 'Category',
       type: 'dropdown',
+      isEditable: false,
       isSystemField: true,
       systemMappingKey: ITEM_CATEGORY_FIELD_KEY,
       optionSource: {
@@ -102,6 +103,9 @@ describe('Items Category dropdown seed', () => {
         response: { dataPath: 'data', labelKey: 'name', valueKey: 'id' },
       },
     });
+
+    const itemName = (itemsSeed?.defaultFields || []).find((f) => f.key === 'item_name');
+    expect(itemName).toMatchObject({ isEditable: false, isSystemField: true });
   });
 
   it('backfills Category onto a legacy items form after Vendor', () => {
@@ -119,6 +123,22 @@ describe('Items Category dropdown seed', () => {
       'is_active',
     ]);
     expect(ensureItemCategorySeedField(first.fields, 'items').changed).toBe(false);
+    expect(first.fields.find((f: any) => f.fieldKey === ITEM_CATEGORY_FIELD_KEY)).toMatchObject({
+      isEditable: false,
+    });
     expect(ensureItemCategorySeedField(legacy, 'vendors').changed).toBe(false);
+  });
+});
+
+describe('Vendors default field locks', () => {
+  it('locks Vendor Name by default', () => {
+    const seed = FORM_BUILDER_MODULE_SEEDS.find((m) => m.slug === 'vendors');
+    const vendorName = (seed?.defaultFields || []).find((f) => f.key === 'vendor_name');
+    expect(vendorName).toMatchObject({
+      label: 'Vendor Name',
+      isEditable: false,
+      isSystemField: true,
+      systemMappingKey: 'vendor_name',
+    });
   });
 });
