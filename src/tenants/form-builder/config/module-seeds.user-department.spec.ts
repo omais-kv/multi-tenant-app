@@ -24,6 +24,17 @@ describe('Department default field on Users', () => {
     expect(fields.indexOf(matches[0])).toBe(jobPositionIndex - 1);
   });
 
+  it('omits Address, Phone Number and Location, and locks Username', () => {
+    const seed = FORM_BUILDER_MODULE_SEEDS.find((m) => m.slug === 'users');
+    const keys = (seed?.defaultFields || []).map((f) => f.key);
+    expect(keys).not.toContain('address');
+    expect(keys).not.toContain('phoneNumber');
+    expect(keys).not.toContain('location');
+
+    const username = (seed?.defaultFields || []).find((f) => f.key === 'username');
+    expect(username).toMatchObject({ isEditable: false });
+  });
+
   describe('ensureUserDepartmentSeedField', () => {
     const legacy = () => [
       { id: 'fld_name', fieldKey: 'name', name: 'name', sortOrder: 0 },

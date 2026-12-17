@@ -15,6 +15,9 @@ type FieldOptionSeed = {
   isDefault?: boolean;
 };
 
+/** Grid column span (1–12) applied to module default fields in form schemas. */
+export const DEFAULT_SEED_FIELD_WIDTH = 4;
+
 export type FormBuilderFieldSeed = {
   id?: string;
   key: string;
@@ -28,6 +31,8 @@ export type FormBuilderFieldSeed = {
   isReadonly?: boolean;
   isSystemField?: boolean;
   systemMappingKey?: string | null;
+  /** Grid column span (1–12). Defaults to {@link DEFAULT_SEED_FIELD_WIDTH}. */
+  width?: number;
   placeholder?: string | null;
   helpText?: string | null;
   /** Builder reference images for image fields (upload meta array). */
@@ -97,6 +102,11 @@ export const ACTIVE_RADIO_OPTIONS: ReadonlyArray<{ label: string; value: string;
   { label: 'No', value: 'false', isDefault: false },
 ];
 
+/** Resolves grid width for a seed field (defaults to {@link DEFAULT_SEED_FIELD_WIDTH}). */
+export function resolveSeedFieldWidth(item?: Pick<FormBuilderFieldSeed, 'width'> | null): number {
+  return item?.width ?? DEFAULT_SEED_FIELD_WIDTH;
+}
+
 function buildActiveFieldSeed(moduleSlug: string): FormBuilderFieldSeed {
   return {
     id: activeFieldId(moduleSlug),
@@ -108,6 +118,7 @@ function buildActiveFieldSeed(moduleSlug: string): FormBuilderFieldSeed {
     isEditable: false,
     isSystemField: true,
     systemMappingKey: ACTIVE_FIELD_KEY,
+    width: DEFAULT_SEED_FIELD_WIDTH,
     defaultValue: true,
     options: ACTIVE_RADIO_OPTIONS.map((option) => ({ ...option })),
   };
@@ -204,6 +215,7 @@ export function ensureActiveSeedField(
         isSystemField: true,
         systemMappingKey: ACTIVE_FIELD_KEY,
         isShow: true,
+        width: DEFAULT_SEED_FIELD_WIDTH,
         defaultValue: true,
         options: activeRadioSchemaOptions(),
         ...(hasKey('sortOrder') ? { sortOrder: fields.length } : {}),
@@ -297,12 +309,13 @@ function buildReportingGroupSchemaField(): Record<string, unknown> {
     placeholder: 'Select reporting group',
     helpText: null,
     isRequired: false,
-    isEditable: true,
+    isEditable: false,
     isUnique: false,
     isReadonly: false,
     isSystemField: false,
     systemMappingKey: null,
     isShow: true,
+    width: DEFAULT_SEED_FIELD_WIDTH,
     optionSource: {
       type: 'dynamic',
       method: 'GET',
@@ -435,6 +448,7 @@ function buildUserDepartmentSchemaField(): Record<string, unknown> {
     isSystemField: false,
     systemMappingKey: null,
     isShow: true,
+    width: DEFAULT_SEED_FIELD_WIDTH,
     optionSource: {
       type: 'dynamic',
       method: 'GET',
@@ -573,6 +587,7 @@ function buildDepartmentDescriptionSchemaField(): Record<string, unknown> {
     isSystemField: true,
     systemMappingKey: DEPARTMENT_DESCRIPTION_FIELD_KEY,
     isShow: true,
+    width: DEFAULT_SEED_FIELD_WIDTH,
   };
 }
 
@@ -667,6 +682,7 @@ function buildCategoryDescriptionSchemaField(): Record<string, unknown> {
     isSystemField: true,
     systemMappingKey: CATEGORY_DESCRIPTION_FIELD_KEY,
     isShow: true,
+    width: DEFAULT_SEED_FIELD_WIDTH,
   };
 }
 
@@ -746,12 +762,13 @@ function buildItemCategorySchemaField(): Record<string, unknown> {
     placeholder: 'Select category',
     helpText: null,
     isRequired: false,
-    isEditable: true,
+    isEditable: false,
     isUnique: false,
     isReadonly: false,
     isSystemField: true,
     systemMappingKey: ITEM_CATEGORY_FIELD_KEY,
     isShow: true,
+    width: DEFAULT_SEED_FIELD_WIDTH,
     optionSource: {
       type: 'dynamic',
       method: 'GET',
@@ -865,31 +882,11 @@ const userDefaultFields: readonly FormBuilderFieldSeed[] = [
   },
   {
     id: generateFieldId(),
-    key: 'phoneNumber',
-    label: 'Phone Number',
-    name: 'phoneNumber',
-    type: 'text',
-    isEditable: true,
-    isSystemField: true,
-    systemMappingKey: 'phone_number',
-    placeholder: 'Enter phone number',
-  },
-  {
-    id: generateFieldId(),
-    key: 'address',
-    label: 'Address',
-    name: 'address',
-    type: 'text',
-    isEditable: true,
-    placeholder: 'Enter address',
-  },
-  {
-    id: generateFieldId(),
     key: 'username',
     label: 'Username',
     name: 'username',
     type: 'text',
-    isEditable: true,
+    isEditable: false,
     placeholder: 'Enter username',
   },
   {
@@ -958,25 +955,6 @@ const userDefaultFields: readonly FormBuilderFieldSeed[] = [
   },
   {
     id: generateFieldId(),
-    key: 'location',
-    label: 'Location',
-    name: 'location',
-    type: 'dropdown',
-    isEditable: true,
-    placeholder: 'Select location',
-    optionSource: {
-      type: 'dynamic',
-      method: 'GET',
-      endpoint: 'locations',
-      response: {
-        dataPath: 'data',
-        labelKey: 'name',
-        valueKey: 'id',
-      },
-    },
-  },
-  {
-    id: generateFieldId(),
     key: 'availabilityDays',
     label: 'Availability Days',
     name: 'availabilityDays',
@@ -1004,7 +982,7 @@ const itemsDefaultFields: readonly FormBuilderFieldSeed[] = [
     name: 'item_name',
     type: 'text',
     isRequired: true,
-    isEditable: true,
+    isEditable: false,
     isSystemField: true,
     systemMappingKey: 'item_name',
     placeholder: 'Enter item name',
@@ -1079,7 +1057,7 @@ const itemsDefaultFields: readonly FormBuilderFieldSeed[] = [
     label: 'Category',
     name: ITEM_CATEGORY_FIELD_KEY,
     type: 'dropdown',
-    isEditable: true,
+    isEditable: false,
     isSystemField: true,
     systemMappingKey: ITEM_CATEGORY_FIELD_KEY,
     placeholder: 'Select category',
@@ -1100,7 +1078,7 @@ const itemsDefaultFields: readonly FormBuilderFieldSeed[] = [
     label: 'Reporting Group',
     name: 'reporting_group',
     type: 'dropdown',
-    isEditable: true,
+    isEditable: false,
     placeholder: 'Select reporting group',
     optionSource: {
       type: 'dynamic',
@@ -1139,7 +1117,7 @@ const vendorDefaultFields: readonly FormBuilderFieldSeed[] = [
     name: 'vendor_name',
     type: 'text',
     isRequired: true,
-    isEditable: true,
+    isEditable: false,
     isSystemField: true,
     systemMappingKey: 'vendor_name',
     placeholder: 'Enter Vendor Name',

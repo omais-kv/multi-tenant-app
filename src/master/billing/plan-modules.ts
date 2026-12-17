@@ -40,6 +40,8 @@ export const CORE_PLAN_MODULE_KEYS: PlanModuleKey[] = [
   'jobpositions',
   'locations',
   'form-builder',
+  // Items forms and nav expect reporting groups; keep on every plan.
+  'reporting-groups',
 ];
 
 export function isPlanModuleKey(value: string): value is PlanModuleKey {
@@ -54,6 +56,8 @@ export function normalizePlanModules(input?: string[] | null): PlanModuleKey[] {
     if (isPlanModuleKey(key)) unique.add(key);
   }
   unique.add('dashboard');
+  // Always allow reporting groups (nav + items dropdown); seeders also put it on CORE.
+  unique.add('reporting-groups');
   return ALL_PLAN_MODULE_KEYS.filter((key) => unique.has(key));
 }
 

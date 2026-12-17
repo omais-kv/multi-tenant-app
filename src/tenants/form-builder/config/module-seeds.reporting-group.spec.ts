@@ -14,6 +14,7 @@ describe('Reporting Group default field on Items', () => {
     expect(matches[0]).toMatchObject({
       label: 'Reporting Group',
       type: 'dropdown',
+      isEditable: false,
       optionSource: { type: 'dynamic', endpoint: 'reporting-groups' },
     });
     const vendorIndex = fields.findIndex((f) => f.key === 'vendor_id');
@@ -46,6 +47,7 @@ describe('Reporting Group default field on Items', () => {
         label: 'Reporting Group',
         fieldTypeName: 'dropdown',
         isRequired: false,
+        isEditable: false,
         isSystemField: false,
         optionSource: {
           type: 'dynamic',
