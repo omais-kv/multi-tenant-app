@@ -24,6 +24,7 @@ import {TENANT_INDUSTRIES} from './tenant-industries';
 import {Permission} from '../../tenants/permission/entities';
 import {ApiResponse} from '../../common/abstract';
 import {resolvePermissionModuleName} from '../../common/utils/permission-module';
+import {DEFAULT_TENANT_PERMISSION_NAMES} from '../../tenants/permission/default-tenant-permissions';
 import {isValidIanaTimeZone} from '../../common/utils/timezone.util';
 import {
   FORM_BUILDER_MODULE_SEEDS,
@@ -898,58 +899,7 @@ export class TenantsService {
     const roleRepo = connection.getRepository(Role);
     const permissionRepo = connection.getRepository(Permission);
 
-    const defaultPermissions = [
-      'create-user',
-      'edit-user',
-      'view-user',
-      'delete-user',
-      'create-role',
-      'edit-role',
-      'view-role',
-      'delete-role',
-      'create-job-position',
-      'edit-job-position',
-      'view-job-position',
-      'delete-job-position',
-      'create-department',
-      'edit-department',
-      'view-department',
-      'delete-department',
-      'create-category',
-      'edit-category',
-      'view-category',
-      'delete-category',
-      'create-location',
-      'edit-location',
-      'view-location',
-      'delete-location',
-      'create-vendor',
-      'edit-vendor',
-      'view-vendor',
-      'delete-vendor',
-      'create-reporting-group',
-      'edit-reporting-group',
-      'view-reporting-group',
-      'delete-reporting-group',
-      'create-item',
-      'edit-item',
-      'view-item',
-      'delete-item',
-      'create-permission',
-      'edit-permission',
-      'view-permission',
-      'delete-permission',
-      'create-dc-template',
-      'view-dc-template',
-      'edit-dc-template',
-      'delete-dc-template',
-      'activate-dc-template',
-      'archive-dc-template',
-      'view-dc-assignment',
-      'complete-dc-assignment',
-      'view-dc-submission',
-      'review-dc-submission',
-    ];
+    const defaultPermissions = [...DEFAULT_TENANT_PERMISSION_NAMES];
 
     const permissions = await Promise.all(
       defaultPermissions.map(async (permName) => {
@@ -991,19 +941,7 @@ export class TenantsService {
       await roleRepo.save(adminRole);
     }
 
-    const employeePermissionNames = [
-      'view-dc-assignment',
-      'complete-dc-assignment',
-      'view-dc-template',
-      'view-item',
-      'view-location',
-      'view-job-position',
-      'view-department',
-      'view-category',
-    ];
-    const employeePermissions = permissions.filter((p) =>
-      employeePermissionNames.includes(p.name),
-    );
+    const employeePermissions = permissions;
 
     let employeeRole = await roleRepo.findOne({
       where: { name: 'Employee' },
@@ -1012,7 +950,7 @@ export class TenantsService {
     if (!employeeRole) {
       employeeRole = roleRepo.create({ name: 'Employee', permissions: employeePermissions });
       await roleRepo.save(employeeRole);
-      this.logger.log(`🔑 Employee role created with assignment permissions`);
+      this.logger.log(`🔑 Employee role created with default permissions`);
     } else {
       const existingPermissionNames = new Set((employeeRole.permissions || []).map((p) => p.name));
       const merged = [...(employeeRole.permissions || [])];

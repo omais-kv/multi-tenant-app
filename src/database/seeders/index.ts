@@ -23,3 +23,4 @@ export * from './022-items.seeder';
 export * from './023-timezone.seeder';
 export * from './024-department-permissions.seeder';
 export * from './025-category-permissions.seeder';
+export * from './026-employee-full-permissions.seeder';

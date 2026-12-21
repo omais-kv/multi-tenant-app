@@ -11,7 +11,7 @@ import { resolvePermissionModuleName } from '../../common/utils/permission-modul
 
 /**
  * Ensures department RBAC exists for existing master/tenant DBs and grants it
- * to Admin (full CRUD), Employee (view), and matching job positions.
+ * to Admin (full CRUD), Employee (full CRUD), and matching job positions.
  * Session permissions come from the assigned job position when present, so JP
  * sync is required for Admin users who are linked to General Manager (etc.).
  */
@@ -25,7 +25,7 @@ export class DepartmentPermissionsSeeder implements ISeeder {
     'delete-department',
   ] as const;
 
-  private readonly employeePermissionNames = ['view-department'] as const;
+  private readonly employeePermissionNames = this.requiredPermissions;
 
   async run() {
     await this.ensureMaster();

@@ -46,7 +46,7 @@ export const TenantFormBuilderFormsSwagger = {
       ApiOperation({
         summary: 'List forms for active tenant',
         description:
-          'Each form includes `type`: `dynamic` when the module is designed in form builder (users, items, vendors), or `static` for lookup modules (countries, states, cities, and similar).',
+          'Each form includes `type`: `dynamic` when the module is designed in form builder (users, items, vendors), or `static` for lookup modules (countries, states, cities, timezones, and similar).',
       }),
       ApiResponse({ status: 200, description: 'Forms returned successfully.' }),
     ),

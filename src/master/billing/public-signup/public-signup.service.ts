@@ -383,6 +383,9 @@ export class PublicSignupService {
     permissionNames: string[],
   ): 'tenant_admin' | 'tenant_user' {
     const name = String(roleName || '').trim().toLowerCase();
+    if (name === 'employee') {
+      return 'tenant_user';
+    }
     if (name === 'admin' || name.includes('admin') || name.includes('manager') || name.includes('owner')) {
       return 'tenant_admin';
     }
