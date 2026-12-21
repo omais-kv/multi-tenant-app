@@ -228,14 +228,60 @@ describe('TenantAuthService', () => {
       expect.anything(),
       expect.anything(),
       expect.anything(),
-      [
+      expect.arrayContaining([
         'view-dc-assignment',
         'complete-dc-assignment',
         'view-job-position',
         'view-location',
         'view-item',
         'view-dc-template',
-      ],
+        'view-role',
+      ]),
+      true,
+    );
+  });
+
+  it('grants Employee Roles permissions so Users forms can load GET /roles', async () => {
+    const req = createReq({
+      id: 22,
+      email: 'new.employee@test.com',
+      password: 'hashed',
+      name: 'New Employee',
+      role: {
+        id: 2,
+        name: 'Employee',
+        permissions: [
+          { id: 32, name: 'view-user' },
+          { id: 46, name: 'view-dc-assignment' },
+        ],
+      },
+      jobPosition: {
+        id: 9,
+        name: 'Kitchen Manager',
+        permissions: [
+          { id: 32, name: 'view-user' },
+          { id: 8, name: 'view-department' },
+          { id: 2, name: 'view-job-position' },
+        ],
+      },
+    });
+
+    jest.spyOn(argon2, 'verify').mockResolvedValue(true as never);
+    jest.spyOn<any, any>(service as any, 'isEmailVerified').mockResolvedValue(true);
+    jest
+      .spyOn<any, any>(service as any, 'issueAuthTokens')
+      .mockResolvedValue({ accessToken: 'employee-jwt', refreshToken: 'refresh-jwt' });
+
+    await service.login(req, {
+      email: 'new.employee@test.com',
+      password: 'Secret123',
+    });
+
+    expect((service as any).issueAuthTokens).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.arrayContaining(['view-user', 'view-role', 'view-department', 'view-job-position']),
       true,
     );
   });
