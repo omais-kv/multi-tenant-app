@@ -89,19 +89,8 @@ export class DataCollectionPermissionsSeeder implements ISeeder {
           await roleRepo.save(adminRole);
         }
 
-        const employeePermissionNames = [
-          'view-dc-assignment',
-          'complete-dc-assignment',
-          'view-dc-template',
-          'view-item',
-          'view-location',
-          'view-job-position',
-          'view-department',
-          'view-category',
-        ];
-
         const employeePermissions: Permission[] = [];
-        for (const permissionName of employeePermissionNames) {
+        for (const permissionName of this.requiredPermissions) {
           let permission = await permissionRepo.findOne({ where: { name: permissionName } });
           if (!permission) {
             permission = await permissionRepo.save(

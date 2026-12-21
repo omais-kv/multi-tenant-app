@@ -159,7 +159,7 @@ describe('TenantAuthService', () => {
     expect(result.user.email_verified).toBe(true);
   });
 
-  it('logs in employee with job-position permissions instead of shared role defaults', async () => {
+  it('logs in employee with job-position permissions merged with Employee role defaults', async () => {
     const req = createReq({
       id: 20,
       email: 'cook@test.com',
@@ -201,6 +201,22 @@ describe('TenantAuthService', () => {
     expect(result.account_type).toBe('tenant_user');
     expect(result.user.role?.permissions).toEqual([
       {
+        module: { name: 'Job Position' },
+        permissions: [{ id: 2, name: 'View' }],
+      },
+      {
+        module: { name: 'Location' },
+        permissions: [{ id: 5, name: 'View' }],
+      },
+      {
+        module: { name: 'Item' },
+        permissions: [{ id: 21, name: 'View' }],
+      },
+      {
+        module: { name: 'Form Template' },
+        permissions: [{ id: 40, name: 'View' }],
+      },
+      {
         module: { name: 'Task' },
         permissions: [
           { id: 46, name: 'View' },
@@ -212,9 +228,48 @@ describe('TenantAuthService', () => {
       expect.anything(),
       expect.anything(),
       expect.anything(),
-      ['view-dc-assignment', 'complete-dc-assignment'],
+      [
+        'view-dc-assignment',
+        'complete-dc-assignment',
+        'view-job-position',
+        'view-location',
+        'view-item',
+        'view-dc-template',
+      ],
       true,
     );
+  });
+
+  it('keeps Employee account type as tenant_user even with admin permissions', async () => {
+    const req = createReq({
+      id: 21,
+      email: 'staff@test.com',
+      password: 'hashed',
+      name: 'Staff',
+      role: {
+        id: 2,
+        name: 'Employee',
+        permissions: [
+          { id: 1, name: 'create-user' },
+          { id: 2, name: 'view-user' },
+          { id: 46, name: 'view-dc-assignment' },
+        ],
+      },
+    });
+
+    jest.spyOn(argon2, 'verify').mockResolvedValue(true as never);
+    jest.spyOn<any, any>(service as any, 'isEmailVerified').mockResolvedValue(true);
+    jest
+      .spyOn<any, any>(service as any, 'issueAuthTokens')
+      .mockResolvedValue({ accessToken: 'employee-jwt', refreshToken: 'refresh-jwt' });
+
+    const result = await service.login(req, {
+      email: 'staff@test.com',
+      password: 'Secret123',
+    });
+
+    expect(result.account_type).toBe('tenant_user');
+    expect(result.user.account_type).toBe('tenant_user');
   });
 
   it('logs in Admin with job-position permissions plus default Roles permissions', async () => {

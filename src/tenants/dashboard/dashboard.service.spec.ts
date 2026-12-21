@@ -137,6 +137,30 @@ describe('Tenant DashboardService', () => {
     expect(todayAssignmentsQuery.where.assigneeUserId).toBe(10);
   });
 
+  it('keeps Employee dashboard when the Employee role has admin permissions', async () => {
+    userRepo.findOne.mockResolvedValue({
+      id: 10,
+      name: 'Staff User',
+      role: {
+        name: 'Employee',
+        permissions: [{ name: 'create-user' }, { name: 'view-dc-assignment' }],
+      },
+    });
+
+    assignmentRepo.count.mockResolvedValue(0);
+    assignmentRepo.find.mockResolvedValue([]);
+    submissionRepo.find.mockResolvedValue([]);
+
+    const result = await service.getDashboard({
+      tenantConnection: connection,
+      tenantId: 'brian',
+      user: { id: 10 },
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.account_type).toBe('tenant_user');
+  });
+
   it('returns admin ops dashboard for tenant_admin account type', async () => {
     userRepo.findOne.mockResolvedValue({
       id: 1,

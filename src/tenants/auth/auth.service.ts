@@ -157,9 +157,16 @@ export class TenantAuthService {
     return this.mergePermissions(fromRole, missing);
   }
 
+  private isEmployeeRole(user: User): boolean {
+    return String(user.role?.name || '')
+      .trim()
+      .toLowerCase() === 'employee';
+  }
+
   /**
    * Effective UI/API permissions for the session:
    * - If a job position is assigned, use its permissions (including Admin users with a limited JP)
+   * - Employee role permissions are always merged in, so default Employee grants still apply
    * - Always merge Roles-module permissions from the user's role (hidden from JP UI)
    * - If no job position is set, fall back to role permissions (default tenant Admin keeps all)
    */
@@ -193,6 +200,13 @@ export class TenantAuthService {
     }
 
     if (jobPosition?.id) {
+      if (this.isEmployeeRole(user)) {
+        return this.mergePermissions(
+          jobPosition.permissions ?? [],
+          rolePermissions,
+          roleModulePermissions,
+        );
+      }
       return this.mergePermissions(jobPosition.permissions ?? [], roleModulePermissions);
     }
 
@@ -202,7 +216,7 @@ export class TenantAuthService {
   /**
    * Distinguishes tenant workspace admins/managers from employee users on the same /tenant/login.
    * - tenant_admin: Admin/Manager role name, or management permissions
-   * - tenant_user: everyone else (Today's Work / assignments)
+   * - tenant_user: Employee role, even when that role has the full default permission set
    */
   private resolveAccountType(
     user: User,
@@ -211,6 +225,10 @@ export class TenantAuthService {
     const roleName = String(user.role?.name || '')
       .trim()
       .toLowerCase();
+
+    if (roleName === 'employee') {
+      return 'tenant_user';
+    }
 
     if (
       roleName === 'admin' ||

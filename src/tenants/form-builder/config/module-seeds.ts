@@ -1490,6 +1490,7 @@ export const FORM_BUILDER_MODULE_SEEDS: readonly FormBuilderModuleSeed[] = [
   { slug: 'states', name: 'States', type: 'static' },
   { slug: 'cities', name: 'Cities', type: 'static' },
   { slug: 'roles', name: 'Roles', type: 'static' },
+  { slug: 'timezones', name: 'Timezones', type: 'static' },
 ];
 
 const moduleTypeBySlug = new Map(

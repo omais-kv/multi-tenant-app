@@ -131,6 +131,7 @@ describe('FormsService', () => {
           { id: 3, name: 'Vendors Form', module: { slug: 'vendors' } },
           { id: 7, name: 'Countries Form', module: { slug: 'countries' } },
           { id: 9, name: 'Cities Form', module: { slug: 'cities' } },
+          { id: 12, name: 'Timezones Form', module: { slug: 'timezones' } },
         ]);
       const req = createReq(r);
 
@@ -140,6 +141,7 @@ describe('FormsService', () => {
         { slug: 'vendors', type: 'dynamic' },
         { slug: 'countries', type: 'static' },
         { slug: 'cities', type: 'static' },
+        { slug: 'timezones', type: 'static' },
       ]);
     });
 
@@ -180,6 +182,45 @@ describe('FormsService', () => {
       expect(departmentsSeed.defaultFields?.length).toBeGreaterThan(0);
       expect(result.data.some((form: any) => form.module?.slug === 'departments')).toBe(true);
       expect(result.data.find((form: any) => form.module?.slug === 'departments').type).toBe('dynamic');
+    });
+
+    it('backfills a missing Timezones form for existing tenants', async () => {
+      const r = repos();
+      const timezonesSeed = FORM_BUILDER_MODULE_SEEDS.find((seed) => seed.slug === 'timezones')!;
+      const modules = FORM_BUILDER_MODULE_SEEDS.map((seed, index) => ({
+        id: index + 1,
+        slug: seed.slug,
+        name: seed.name,
+        isActive: true,
+      }));
+      const timezonesModule = modules.find((module) => module.slug === 'timezones')!;
+      const modulesWithForms = modules.filter((module) => module.slug !== 'timezones');
+
+      r.moduleRepo.find.mockResolvedValue(modules);
+      r.formRepo.find
+        .mockResolvedValueOnce(modulesWithForms.map((module) => ({ id: module.id * 10, moduleId: module.id })))
+        .mockResolvedValueOnce([
+          {
+            id: 120,
+            name: 'Timezones Form',
+            module: { slug: 'timezones', name: 'Timezones', isActive: true },
+          },
+        ]);
+      r.formRepo.save.mockImplementation(async (e: any) => ({ id: 120, ...e }));
+
+      const result = await service.findAll(createReq(r));
+
+      expect(r.formRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          moduleId: timezonesModule.id,
+          name: 'Timezones Form',
+          status: FormStatus.DRAFT,
+        }),
+      );
+      expect(r.formRepo.save).toHaveBeenCalled();
+      expect(timezonesSeed.defaultFields).toBeUndefined();
+      expect(result.data.some((form: any) => form.module?.slug === 'timezones')).toBe(true);
+      expect(result.data.find((form: any) => form.module?.slug === 'timezones').type).toBe('static');
     });
   });
 
@@ -582,6 +623,24 @@ describe('FormsService', () => {
       expect(result.success).toBe(true);
       expect(result.count).toBe(1);
       expect(result.data[0].type).toBe('dynamic');
+    });
+
+    it('marks Timezones as a static lookup module for Select Module', async () => {
+      const r = repos();
+      r.moduleRepo.find.mockResolvedValue(
+        FORM_BUILDER_MODULE_SEEDS.map((seed, index) => ({
+          id: index + 1,
+          slug: seed.slug,
+          name: seed.name,
+          isActive: true,
+        })),
+      );
+      const req = createReq(r);
+
+      const result = await service.getModules(req);
+      const timezones = result.data.find((module: any) => module.slug === 'timezones');
+
+      expect(timezones).toMatchObject({ slug: 'timezones', name: 'Timezones', type: 'static' });
     });
   });
 
