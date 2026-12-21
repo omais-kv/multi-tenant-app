@@ -93,6 +93,7 @@ describe('Items Category dropdown seed', () => {
       id: ITEM_CATEGORY_FIELD_ID,
       label: 'Category',
       type: 'dropdown',
+      isRequired: true,
       isEditable: false,
       isSystemField: true,
       systemMappingKey: ITEM_CATEGORY_FIELD_KEY,
@@ -124,6 +125,7 @@ describe('Items Category dropdown seed', () => {
     ]);
     expect(ensureItemCategorySeedField(first.fields, 'items').changed).toBe(false);
     expect(first.fields.find((f: any) => f.fieldKey === ITEM_CATEGORY_FIELD_KEY)).toMatchObject({
+      isRequired: true,
       isEditable: false,
     });
     expect(ensureItemCategorySeedField(legacy, 'vendors').changed).toBe(false);
