@@ -39,7 +39,7 @@ import {
   toNodemailerLogoAttachments,
 } from '../../mail/utils/email-logo.util';
 
-/** Roles module is hidden from JP assignment UI; Admin still needs these by default. */
+/** Roles module is hidden from JP assignment UI; Admin and Employee still need these by default. */
 const DEFAULT_ROLE_MODULE_PERMISSIONS = [
   'create-role',
   'edit-role',
@@ -126,10 +126,17 @@ export class TenantAuthService {
     );
   }
 
+  private isEmployeeRole(user: User): boolean {
+    return String(user.role?.name || '')
+      .trim()
+      .toLowerCase() === 'employee';
+  }
+
   /**
-   * Roles permissions are hidden from the job-position picker, so Admin users with a JP
+   * Roles permissions are hidden from the job-position picker, so users with a JP
    * would otherwise lose view-role / create-role / etc. Keep those from the role, and for
-   * Admin-like roles also ensure the default Roles module set is present.
+   * Admin-like and Employee roles also ensure the default Roles module set is present.
+   * Users create/list screens load GET /roles for the Role dropdown.
    */
   private async resolveDefaultRoleModulePermissions(
     tenantConnection: DataSource,
@@ -140,7 +147,7 @@ export class TenantAuthService {
       (permission) => resolvePermissionModuleName(permission.name) === 'roles',
     );
 
-    if (!this.isAdminLikeRole(user)) {
+    if (!this.isAdminLikeRole(user) && !this.isEmployeeRole(user)) {
       return fromRole;
     }
 
@@ -155,12 +162,6 @@ export class TenantAuthService {
     });
 
     return this.mergePermissions(fromRole, missing);
-  }
-
-  private isEmployeeRole(user: User): boolean {
-    return String(user.role?.name || '')
-      .trim()
-      .toLowerCase() === 'employee';
   }
 
   /**
