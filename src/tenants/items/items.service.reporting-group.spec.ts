@@ -4,6 +4,7 @@ import { DynamicModule, Form, FormVersion } from '../form-builder/entities';
 import { EntityDynamicData } from '../form-builder/entities/entity-dynamic-data.entity';
 import { DynamicFieldsService } from '../form-builder/services';
 import { ReportingCategory } from '../reporting-categories/entities';
+import { Category } from '../categories/entities';
 import { Item } from './entities';
 import { ItemsService } from './items.service';
 
@@ -29,6 +30,7 @@ describe('ItemsService Reporting Group default field', () => {
   function buildReq(itemRepo: any, categoryRepo: any) {
     const repos = new Map<any, any>([
       [Item, itemRepo],
+      [Category, { findOne: jest.fn().mockResolvedValue({ id: 1, name: 'Pantry', isActive: true }) }],
       [ReportingCategory, categoryRepo],
       [DynamicModule, { findOne: jest.fn().mockResolvedValue({ id: 10, slug: 'items' }) }],
       [
@@ -90,6 +92,7 @@ describe('ItemsService Reporting Group default field', () => {
     const itemRepo = itemRepoMock();
     await service.create(buildReq(itemRepo, categoryRepoMock([7])), {
       item_name: 'Widget',
+      category_id: 1,
       reporting_category_id: 7,
     });
     expect(itemRepo.create).toHaveBeenCalledWith(
@@ -109,7 +112,11 @@ describe('ItemsService Reporting Group default field', () => {
   it('rejects an unknown reporting category with 400', async () => {
     const itemRepo = itemRepoMock();
     await expect(
-      service.create(buildReq(itemRepo, categoryRepoMock([])), { item_name: 'Widget', reporting_category_id: 42 }),
+      service.create(buildReq(itemRepo, categoryRepoMock([])), {
+        item_name: 'Widget',
+        category_id: 1,
+        reporting_category_id: 42,
+      }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 

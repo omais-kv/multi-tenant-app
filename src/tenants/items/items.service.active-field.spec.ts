@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { DynamicModule, Form, FormVersion } from '../form-builder/entities';
 import { EntityDynamicData } from '../form-builder/entities/entity-dynamic-data.entity';
 import { DynamicFieldsService } from '../form-builder/services';
+import { Category } from '../categories/entities';
 import { Item } from './entities';
 import { ItemsService } from './items.service';
 
@@ -56,6 +57,9 @@ describe('ItemsService Active (is_active) field', () => {
       save: jest.fn().mockImplementation((form) => Promise.resolve(form)),
     };
     const versionRepo = { findOne: jest.fn().mockResolvedValue({ id: 30, isActive: true }) };
+    const categoryRepo = {
+      findOne: jest.fn().mockResolvedValue({ id: 1, name: 'Pantry', isActive: true }),
+    };
     const dynamicRepo = {
       findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockImplementation((p) => ({ ...p })),
@@ -66,6 +70,7 @@ describe('ItemsService Active (is_active) field', () => {
     return buildReq(
       new Map<any, any>([
         [Item, itemRepo],
+        [Category, categoryRepo],
         [DynamicModule, moduleRepo],
         [Form, formRepo],
         [FormVersion, versionRepo],
@@ -91,7 +96,7 @@ describe('ItemsService Active (is_active) field', () => {
 
   it('create defaults is_active to true and returns it keyed by the Active field id (legacy schema backfilled)', async () => {
     const itemRepo = itemRepoMock();
-    const result = await service.create(buildRepos(itemRepo), { item_name: 'Widget' });
+    const result = await service.create(buildRepos(itemRepo), { item_name: 'Widget', category_id: 1 });
 
     expect(itemRepo.save).toHaveBeenCalledWith(expect.objectContaining({ itemName: 'Widget', isActive: true }));
     expect(result.data.fld_is_active_items).toBe(true);
@@ -99,7 +104,11 @@ describe('ItemsService Active (is_active) field', () => {
 
   it('create stores is_active=false when provided', async () => {
     const itemRepo = itemRepoMock();
-    const result = await service.create(buildRepos(itemRepo), { item_name: 'Old Widget', is_active: false });
+    const result = await service.create(buildRepos(itemRepo), {
+      item_name: 'Old Widget',
+      category_id: 1,
+      is_active: false,
+    });
 
     expect(itemRepo.save).toHaveBeenCalledWith(expect.objectContaining({ isActive: false }));
     expect(result.data.fld_is_active_items).toBe(false);
@@ -109,6 +118,7 @@ describe('ItemsService Active (is_active) field', () => {
     const itemRepo = itemRepoMock();
     const result = await service.create(buildRepos(itemRepo), {
       fld_item_name: 'Keyed Item',
+      fld_category_items: 1,
       fld_is_active_items: false,
     });
 
@@ -119,7 +129,7 @@ describe('ItemsService Active (is_active) field', () => {
   it('create rejects a non-boolean is_active with 400', async () => {
     const itemRepo = itemRepoMock();
     await expect(
-      service.create(buildRepos(itemRepo), { item_name: 'X', is_active: 'maybe' }),
+      service.create(buildRepos(itemRepo), { item_name: 'X', category_id: 1, is_active: 'maybe' }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(itemRepo.save).not.toHaveBeenCalled();
   });
