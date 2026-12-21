@@ -1,6 +1,7 @@
 import { DataSource } from 'typeorm';
 import { tenantDatabaseConfig } from '../../config/tenant-database.config';
 import { installTenantAuditTriggers } from '../helpers/tenant-audit';
+import { DEFAULT_TENANT_PERMISSION_NAMES } from '../../tenants/permission/default-tenant-permissions';
 
 export const tenantConnections: Record<string, DataSource> = {};
 
@@ -65,7 +66,7 @@ export async function getTenantDataSource(dbName: string): Promise<DataSource> {
   }
 
   // Departments module: add its permissions to tenants created before the module existed.
-  // Only newly inserted permission rows are granted (Admin gets all four, Employee gets view),
+  // Only newly inserted permission rows are granted (Admin and Employee get all four),
   // so a role that later has them removed on purpose is not re-granted on every connection.
   try {
     await dataSource.query(`
@@ -89,7 +90,6 @@ export async function getTenantDataSource(dbName: string): Promise<DataSource> {
       SELECT r.id, i.id
       FROM inserted i
       JOIN roles r ON r.name = 'Employee'
-      WHERE i.name = 'view-department'
     `);
   } catch {
     // Tables may not exist yet on very first sync, or a parallel connection already inserted the rows.
@@ -118,10 +118,33 @@ export async function getTenantDataSource(dbName: string): Promise<DataSource> {
       SELECT r.id, i.id
       FROM inserted i
       JOIN roles r ON r.name = 'Employee'
-      WHERE i.name = 'view-category'
     `);
   } catch {
     // Tables may not exist yet on very first sync, or a parallel connection already inserted the rows.
+  }
+
+  // Existing tenants still have the old limited Employee role until this backfill runs.
+  // Users forms call GET /roles, which requires view-role.
+  try {
+    const defaultPermissionNames = DEFAULT_TENANT_PERMISSION_NAMES.map(
+      (name) => `'${name.replace(/'/g, "''")}'`,
+    ).join(', ');
+    await dataSource.query(`
+      INSERT INTO role_permissions (role_id, permission_id)
+      SELECT r.id, p.id
+      FROM roles r
+      CROSS JOIN permissions p
+      WHERE r.name IN ('Admin', 'Employee')
+        AND p.name IN (${defaultPermissionNames})
+        AND NOT EXISTS (
+          SELECT 1
+          FROM role_permissions rp
+          WHERE rp.role_id = r.id
+            AND rp.permission_id = p.id
+        )
+    `);
+  } catch {
+    // Tables may not exist yet on very first sync.
   }
 
   await installTenantAuditTriggers(dataSource);
