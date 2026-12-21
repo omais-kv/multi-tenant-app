@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { DynamicModule, Form, FormVersion } from '../form-builder/entities';
 import { EntityDynamicData } from '../form-builder/entities/entity-dynamic-data.entity';
+import { Category } from '../categories/entities';
 import { Item } from './entities';
 import { ItemsService } from './items.service';
 import { DynamicFieldsService } from '../form-builder/services';
@@ -71,17 +72,21 @@ describe('ItemsService dynamic fields', () => {
       findOne: jest.fn().mockResolvedValue({ id: 30, isActive: true }),
     };
 
-    return { moduleRepo, formRepo, versionRepo };
+    const categoryRepo = {
+      findOne: jest.fn().mockResolvedValue({ id: 1, name: 'Pantry', isActive: true }),
+    };
+
+    return { moduleRepo, formRepo, versionRepo, categoryRepo };
   }
 
   it('create stores custom fields in entity_dynamic_data and returns field-id keyed data', async () => {
-    const { moduleRepo, formRepo, versionRepo } = buildSchemaRepos();
+    const { moduleRepo, formRepo, versionRepo, categoryRepo } = buildSchemaRepos();
 
     const savedItem = {
       id: 1,
       itemName: 'Beef Sirloin',
-      categoryId: null,
-      category: null,
+      categoryId: 1,
+      category: { id: 1, name: 'Pantry', isActive: true },
       reportingCategories: [],
       createdAt: new Date('2026-01-01'),
       updatedAt: new Date('2026-01-01'),
@@ -112,6 +117,7 @@ describe('ItemsService dynamic fields', () => {
 
     const repos = new Map<any, any>([
       [Item, itemRepo],
+      [Category, categoryRepo],
       [DynamicModule, moduleRepo],
       [Form, formRepo],
       [FormVersion, versionRepo],
@@ -124,6 +130,7 @@ describe('ItemsService dynamic fields', () => {
       item_name: 'Beef Sirloin',
       item_no: 'ITM-1001',
       cost: '120.50',
+      category_id: 1,
     });
 
     expect(itemRepo.save).toHaveBeenCalledWith(expect.objectContaining({ itemName: 'Beef Sirloin' }));
@@ -144,13 +151,13 @@ describe('ItemsService dynamic fields', () => {
   });
 
   it('create accepts fld_* keyed payload from the form builder', async () => {
-    const { moduleRepo, formRepo, versionRepo } = buildSchemaRepos();
+    const { moduleRepo, formRepo, versionRepo, categoryRepo } = buildSchemaRepos();
 
     const savedItem = {
       id: 2,
       itemName: 'Chicken Breast',
-      categoryId: null,
-      category: null,
+      categoryId: 1,
+      category: { id: 1, name: 'Pantry', isActive: true },
       reportingCategories: [],
       createdAt: new Date('2026-01-01'),
       updatedAt: new Date('2026-01-01'),
@@ -177,6 +184,7 @@ describe('ItemsService dynamic fields', () => {
 
     const repos = new Map<any, any>([
       [Item, itemRepo],
+      [Category, categoryRepo],
       [DynamicModule, moduleRepo],
       [Form, formRepo],
       [FormVersion, versionRepo],
@@ -188,6 +196,7 @@ describe('ItemsService dynamic fields', () => {
     const result = await service.create(req, {
       fld_item_name: 'Chicken Breast',
       fld_item_cost: '9.99',
+      fld_category_items: 1,
     });
 
     expect(itemRepo.save).toHaveBeenCalledWith(expect.objectContaining({ itemName: 'Chicken Breast' }));
