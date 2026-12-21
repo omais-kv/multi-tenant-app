@@ -4,6 +4,7 @@ import { ISeeder } from '../interfaces/seeder.interface';
 import { Tenant } from '../../master/tenants/entities';
 import { JobPosition } from '../../tenants/job-positions/entities';
 import { Permission } from '../../tenants/permission/entities';
+import { DEFAULT_TENANT_PERMISSION_NAMES } from '../../tenants/permission/default-tenant-permissions';
 
 type JobPositionSeed = {
   name: string;
@@ -12,104 +13,27 @@ type JobPositionSeed = {
   permissionNames: readonly string[];
 };
 
-/** Permission names aligned with tenant Admin role (019-tenant.seeder). */
-const ADMIN_PERMISSION_NAMES = [
-  'create-user',
-  'view-user',
-  'edit-user',
-  'delete-user',
-  'create-role',
-  'view-role',
-  'edit-role',
-  'delete-role',
-  'create-job-position',
-  'view-job-position',
-  'edit-job-position',
-  'delete-job-position',
-  'create-department',
-  'view-department',
-  'edit-department',
-  'delete-department',
-  'create-category',
-  'view-category',
-  'edit-category',
-  'delete-category',
-  'create-location',
-  'view-location',
-  'edit-location',
-  'delete-location',
-  'create-vendor',
-  'view-vendor',
-  'edit-vendor',
-  'delete-vendor',
-  'create-reporting-group',
-  'view-reporting-group',
-  'edit-reporting-group',
-  'delete-reporting-group',
-  'create-item',
-  'view-item',
-  'edit-item',
-  'delete-item',
-  'create-permission',
-  'view-permission',
-  'edit-permission',
-  'delete-permission',
-  'create-dc-template',
-  'view-dc-template',
-  'edit-dc-template',
-  'delete-dc-template',
-  'activate-dc-template',
-  'archive-dc-template',
-  'view-dc-assignment',
-  'complete-dc-assignment',
-  'view-dc-submission',
-  'review-dc-submission',
-] as const;
-
-/** Permission names aligned with tenant Employee role (019-tenant.seeder). */
-const EMPLOYEE_PERMISSION_NAMES = [
-  'view-dc-assignment',
-  'complete-dc-assignment',
-  'view-dc-template',
-  'view-item',
-  'view-location',
-  'view-job-position',
-  'view-department',
-  'view-category',
-] as const;
-
-/** Kitchen Manager: Employee base + view access for core modules + Task Review. */
-const KITCHEN_MANAGER_PERMISSION_NAMES = [
-  ...EMPLOYEE_PERMISSION_NAMES,
-  'view-user',
-  'view-vendor',
-  'view-item',
-  'view-job-position',
-  'view-department',
-  'view-category',
-  'view-location',
-  'view-reporting-group',
-  'review-dc-submission',
-] as const;
+/** Permission names aligned with tenant Admin and Employee roles. */
+const ALL_PERMISSION_NAMES = DEFAULT_TENANT_PERMISSION_NAMES;
 
 const JOB_POSITION_SEEDS: readonly JobPositionSeed[] = [
   {
     name: 'General Manager',
     department: 'Management',
     role: 'Admin',
-    permissionNames: ADMIN_PERMISSION_NAMES,
+    permissionNames: ALL_PERMISSION_NAMES,
   },
   {
     name: 'Kitchen Manager',
     department: 'Kitchen',
     role: 'Employee',
-    permissionNames: KITCHEN_MANAGER_PERMISSION_NAMES,
+    permissionNames: ALL_PERMISSION_NAMES,
   },
   {
     name: 'Kitchen Staff',
     department: 'Kitchen',
     role: 'Employee',
-    permissionNames: EMPLOYEE_PERMISSION_NAMES,
+    permissionNames: ALL_PERMISSION_NAMES,
   },
 ];
 

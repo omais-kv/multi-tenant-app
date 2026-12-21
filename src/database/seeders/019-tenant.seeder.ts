@@ -17,6 +17,7 @@ import {
 } from '../../tenants/form-builder/config/module-seeds';
 import { toDbNameSlug, toSubdomainSlug } from '../../utils';
 import { resolvePermissionModuleName } from '../../common/utils/permission-module';
+import { DEFAULT_TENANT_PERMISSION_NAMES } from '../../tenants/permission/default-tenant-permissions';
 import * as argon2 from 'argon2';
 import { DataSource } from 'typeorm';
 
@@ -26,69 +27,7 @@ const ADMIN_PASSWORD = 'admin123';
 /** Local test-only field — never seed on the brian tenant. */
 const EXCLUDED_DEFAULT_FIELD_KEYS = new Set(['image_upload']);
 
-const DEFAULT_PERMISSIONS = [
-  'create-user',
-  'view-user',
-  'edit-user',
-  'delete-user',
-  'create-role',
-  'view-role',
-  'edit-role',
-  'delete-role',
-  'create-job-position',
-  'view-job-position',
-  'edit-job-position',
-  'delete-job-position',
-  'create-department',
-  'view-department',
-  'edit-department',
-  'delete-department',
-  'create-category',
-  'view-category',
-  'edit-category',
-  'delete-category',
-  'create-location',
-  'view-location',
-  'edit-location',
-  'delete-location',
-  'create-vendor',
-  'view-vendor',
-  'edit-vendor',
-  'delete-vendor',
-  'create-reporting-group',
-  'view-reporting-group',
-  'edit-reporting-group',
-  'delete-reporting-group',
-  'create-item',
-  'view-item',
-  'edit-item',
-  'delete-item',
-  'create-permission',
-  'view-permission',
-  'edit-permission',
-  'delete-permission',
-  'create-dc-template',
-  'view-dc-template',
-  'edit-dc-template',
-  'delete-dc-template',
-  'activate-dc-template',
-  'archive-dc-template',
-  'view-dc-assignment',
-  'complete-dc-assignment',
-  'view-dc-submission',
-  'review-dc-submission',
-];
-
-const EMPLOYEE_PERMISSION_NAMES = [
-  'view-dc-assignment',
-  'complete-dc-assignment',
-  'view-dc-template',
-  'view-item',
-  'view-location',
-  'view-job-position',
-  'view-department',
-  'view-category',
-];
+const DEFAULT_PERMISSIONS = [...DEFAULT_TENANT_PERMISSION_NAMES];
 
 export class TenantSeeder implements ISeeder {
   name = 'TenantSeeder';
@@ -199,9 +138,7 @@ export class TenantSeeder implements ISeeder {
       await roleRepo.save(adminRole);
     }
 
-    const employeePermissions = permissions.filter((p) =>
-      EMPLOYEE_PERMISSION_NAMES.includes(p.name),
-    );
+    const employeePermissions = permissions;
     let employeeRole = await roleRepo.findOne({
       where: { name: 'Employee' },
       relations: ['permissions'],

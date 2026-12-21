@@ -88,6 +88,10 @@ export class DashboardService {
       .trim()
       .toLowerCase();
 
+    if (roleName === 'employee') {
+      return 'tenant_user';
+    }
+
     if (
       roleName === 'admin' ||
       roleName.includes('admin') ||
