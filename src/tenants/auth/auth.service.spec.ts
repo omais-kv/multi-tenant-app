@@ -159,7 +159,7 @@ describe('TenantAuthService', () => {
     expect(result.user.email_verified).toBe(true);
   });
 
-  it('logs in employee with job-position permissions merged with Employee role defaults', async () => {
+  it('logs in employee with job-position permissions only (Employee role defaults are not merged back)', async () => {
     const req = createReq({
       id: 20,
       email: 'cook@test.com',
@@ -199,23 +199,8 @@ describe('TenantAuthService', () => {
     });
 
     expect(result.account_type).toBe('tenant_user');
+    // Only the job position's Task permissions (Roles-module permissions are hidden from the grouped response).
     expect(result.user.role?.permissions).toEqual([
-      {
-        module: { name: 'Job Position' },
-        permissions: [{ id: 2, name: 'View' }],
-      },
-      {
-        module: { name: 'Location' },
-        permissions: [{ id: 5, name: 'View' }],
-      },
-      {
-        module: { name: 'Item' },
-        permissions: [{ id: 21, name: 'View' }],
-      },
-      {
-        module: { name: 'Form Template' },
-        permissions: [{ id: 40, name: 'View' }],
-      },
       {
         module: { name: 'Task' },
         permissions: [
@@ -224,21 +209,13 @@ describe('TenantAuthService', () => {
         ],
       },
     ]);
-    expect((service as any).issueAuthTokens).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.arrayContaining([
-        'view-dc-assignment',
-        'complete-dc-assignment',
-        'view-job-position',
-        'view-location',
-        'view-item',
-        'view-dc-template',
-        'view-role',
-      ]),
-      true,
+    const tokenPermissions = (service as any).issueAuthTokens.mock.calls[0][3] as string[];
+    expect(tokenPermissions).toEqual(
+      expect.arrayContaining(['view-dc-assignment', 'complete-dc-assignment', 'view-role']),
     );
+    for (const removed of ['view-job-position', 'view-location', 'view-item', 'view-dc-template']) {
+      expect(tokenPermissions).not.toContain(removed);
+    }
   });
 
   it('grants Employee Roles permissions so Users forms can load GET /roles', async () => {
