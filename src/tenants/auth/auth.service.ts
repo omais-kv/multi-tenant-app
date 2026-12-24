@@ -166,10 +166,13 @@ export class TenantAuthService {
 
   /**
    * Effective UI/API permissions for the session:
-   * - If a job position is assigned, use its permissions (including Admin users with a limited JP)
-   * - Employee role permissions are always merged in, so default Employee grants still apply
+   * - If a job position is assigned, use its permissions (including Admin users with a limited JP).
+   *   This applies to Employee users too: the job position decides, so permissions removed from the
+   *   position are not added back from the Employee role defaults. A position with no permissions
+   *   grants only the Roles-module permissions below.
    * - Always merge Roles-module permissions from the user's role (hidden from JP UI)
-   * - If no job position is set, fall back to role permissions (default tenant Admin keeps all)
+   * - If no job position is set, fall back to role permissions (default tenant Admin keeps all,
+   *   Employee users without a position keep the Employee role defaults)
    */
   private async resolveEffectivePermissions(
     tenantConnection: DataSource,
@@ -201,17 +204,35 @@ export class TenantAuthService {
     }
 
     if (jobPosition?.id) {
-      if (this.isEmployeeRole(user)) {
-        return this.mergePermissions(
-          jobPosition.permissions ?? [],
-          rolePermissions,
-          roleModulePermissions,
-        );
-      }
       return this.mergePermissions(jobPosition.permissions ?? [], roleModulePermissions);
     }
 
     return this.mergePermissions(rolePermissions, roleModulePermissions);
+  }
+
+  /**
+   * Live permission state for an authenticated tenant user, read from the database on each request
+   * (used by TenantJwtStrategy) so job position / role edits apply on the next request instead of
+   * when the access token expires. Uses the same rules as login (resolveEffectivePermissions).
+   * Returns null when the user no longer exists.
+   */
+  async resolveLiveUserPermissions(
+    tenantConnection: DataSource,
+    userId: number,
+  ): Promise<{ isActive: boolean; permissions: string[] } | null> {
+    const user = await tenantConnection.getRepository(User).findOne({
+      where: { id: userId },
+      relations: ['role', 'role.permissions', 'jobPosition', 'jobPosition.permissions'],
+    });
+    if (!user) return null;
+    if (user.isActive === false) {
+      return { isActive: false, permissions: [] };
+    }
+    const resolved = await this.resolveEffectivePermissions(tenantConnection, user);
+    return {
+      isActive: true,
+      permissions: resolved.map((permission) => permission.name).filter(Boolean),
+    };
   }
 
   /**
