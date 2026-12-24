@@ -91,7 +91,13 @@ describe('Inactive tenant users cannot authenticate', () => {
   });
 
   describe('TenantJwtStrategy', () => {
-    const strategy = new TenantJwtStrategy({ get: jest.fn().mockReturnValue('secret') } as any);
+    let strategy: TenantJwtStrategy;
+    beforeEach(() => {
+      strategy = new TenantJwtStrategy(
+        { get: jest.fn().mockReturnValue('secret') } as any,
+        service as any,
+      );
+    });
 
     it('rejects requests from an inactive tenant user', async () => {
       const req = createReq(inactiveUser);
@@ -102,7 +108,7 @@ describe('Inactive tenant users cannot authenticate', () => {
 
     it('allows active tenant users and non-tenant tokens', async () => {
       const req = createReq({ id: 6, isActive: true });
-      await expect(strategy.validate(req, { sub: 6, userType: 'tenant' })).resolves.toEqual({
+      await expect(strategy.validate(req, { sub: 6, userType: 'tenant' })).resolves.toMatchObject({
         sub: 6,
         userType: 'tenant',
       });
